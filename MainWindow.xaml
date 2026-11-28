@@ -1,0 +1,752 @@
+<Window x:Class="BarsTune.MainWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="BarsTune" Height="860" Width="1280" MinHeight="720" MinWidth="1080"
+        Icon="Assets/app.ico"
+        Closing="Window_Closing"
+        Loaded="Window_Loaded"
+        WindowStartupLocation="CenterScreen">
+
+    <Grid>
+        <Grid.ColumnDefinitions>
+            <ColumnDefinition Width="240" />
+            <ColumnDefinition Width="*" />
+        </Grid.ColumnDefinitions>
+
+        <!-- ============ Боковое меню ============ -->
+        <Border Grid.Column="0" Background="{StaticResource SidebarBg}">
+            <DockPanel>
+
+                <StackPanel DockPanel.Dock="Top" Orientation="Horizontal" Margin="20,24,20,30">
+                    <Border Width="40" Height="40" CornerRadius="12" Background="{StaticResource Accent}">
+                        <TextBlock Text="B" Foreground="White" FontSize="21" FontWeight="Bold"
+                                   HorizontalAlignment="Center" VerticalAlignment="Center" />
+                    </Border>
+                    <StackPanel Margin="11,0,0,0" VerticalAlignment="Center">
+                        <TextBlock Text="BarsTune" Foreground="White" FontSize="17" FontWeight="Bold" />
+                        <TextBlock Text="Windows toolkit" Foreground="#5B6B85" FontSize="10.5" />
+                    </StackPanel>
+                </StackPanel>
+
+                <StackPanel DockPanel.Dock="Bottom" Margin="14,0,14,16">
+                    <Border Background="#13203A" CornerRadius="12" Padding="14,12" Margin="0,0,0,14">
+                        <StackPanel>
+                            <TextBlock Text="ПРАВА" FontSize="9.5" FontWeight="SemiBold" Foreground="#5B6B85" />
+                            <TextBlock x:Name="AdminBadge" Text="Проверка прав..." FontSize="12.5"
+                                       FontWeight="SemiBold" Foreground="#E2E8F0" Margin="0,4,0,0"
+                                       TextWrapping="Wrap" />
+                        </StackPanel>
+                    </Border>
+                    <TextBlock Text="BarsTune 0.1 · MVP" FontSize="10.5" Foreground="#44536B" Margin="4,0,0,0" />
+                </StackPanel>
+
+                <StackPanel Margin="14,0">
+                    <TextBlock Text="РАЗДЕЛЫ" FontSize="9.5" FontWeight="SemiBold" Foreground="#5B6B85"
+                               Margin="12,0,0,8" />
+
+                    <RadioButton x:Name="NavDiag" Style="{StaticResource NavItem}" GroupName="nav"
+                                 AutomationProperties.Name="Диагностика"
+                                 Tag="0" IsChecked="True" Checked="Nav_Checked">
+                        <StackPanel Orientation="Horizontal">
+                            <TextBlock Text="&#xE9D9;" FontFamily="Segoe MDL2 Assets" FontSize="16" Width="24"
+                                       VerticalAlignment="Center"
+                                       Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=RadioButton}}" />
+                            <TextBlock Text="Диагностика" VerticalAlignment="Center" />
+                        </StackPanel>
+                    </RadioButton>
+
+                    <RadioButton x:Name="NavRepair" Style="{StaticResource NavItem}" GroupName="nav"
+                                 AutomationProperties.Name="Восстановление"
+                                 Tag="1" Checked="Nav_Checked">
+                        <StackPanel Orientation="Horizontal">
+                            <TextBlock Text="&#xE90F;" FontFamily="Segoe MDL2 Assets" FontSize="16" Width="24"
+                                       VerticalAlignment="Center"
+                                       Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=RadioButton}}" />
+                            <TextBlock Text="Восстановление" VerticalAlignment="Center" />
+                        </StackPanel>
+                    </RadioButton>
+
+                    <RadioButton x:Name="NavTweaks" Style="{StaticResource NavItem}" GroupName="nav"
+                                 AutomationProperties.Name="Облегчение"
+                                 Tag="2" Checked="Nav_Checked">
+                        <StackPanel Orientation="Horizontal">
+                            <TextBlock Text="&#xE945;" FontFamily="Segoe MDL2 Assets" FontSize="16" Width="24"
+                                       VerticalAlignment="Center"
+                                       Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=RadioButton}}" />
+                            <TextBlock Text="Облегчение" VerticalAlignment="Center" />
+                        </StackPanel>
+                    </RadioButton>
+
+                    <RadioButton x:Name="NavPrograms" Style="{StaticResource NavItem}" GroupName="nav"
+                                 AutomationProperties.Name="Программы"
+                                 Tag="3" Checked="Nav_Checked">
+                        <StackPanel Orientation="Horizontal">
+                            <TextBlock Text="&#xE71D;" FontFamily="Segoe MDL2 Assets" FontSize="16" Width="24"
+                                       VerticalAlignment="Center"
+                                       Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=RadioButton}}" />
+                            <TextBlock Text="Программы" VerticalAlignment="Center" />
+                        </StackPanel>
+                    </RadioButton>
+
+                    <RadioButton x:Name="NavHelp" Style="{StaticResource NavItem}" GroupName="nav"
+                                 AutomationProperties.Name="Помощь"
+                                 Tag="4" Checked="Nav_Checked">
+                        <StackPanel Orientation="Horizontal">
+                            <TextBlock Text="&#xE897;" FontFamily="Segoe MDL2 Assets" FontSize="16" Width="24"
+                                       VerticalAlignment="Center"
+                                       Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=RadioButton}}" />
+                            <TextBlock Text="Помощь" VerticalAlignment="Center" />
+                        </StackPanel>
+                    </RadioButton>
+                </StackPanel>
+
+            </DockPanel>
+        </Border>
+
+        <!-- ============ Контент ============ -->
+        <Grid Grid.Column="1">
+            <Grid.RowDefinitions>
+                <RowDefinition Height="*" />
+                <RowDefinition Height="Auto" />
+            </Grid.RowDefinitions>
+
+            <Grid x:Name="Pages" Grid.Row="0" Margin="30,24,30,0">
+
+                <!-- ДИАГНОСТИКА -->
+                <ScrollViewer x:Name="PageDiag" VerticalScrollBarVisibility="Auto">
+                    <StackPanel>
+                        <TextBlock Text="Диагностика" Style="{StaticResource PageTitle}" />
+                        <TextBlock Text="Проверка состояния системы: Windows, процессор, память, диски и самые тяжёлые процессы."
+                                   Style="{StaticResource PageSubtitle}" />
+
+                        <Border Style="{StaticResource Card}">
+                            <StackPanel>
+                                <Grid>
+                                    <StackPanel Orientation="Horizontal">
+                                        <Border Style="{StaticResource IconTile}">
+                                            <TextBlock Text="&#xE9D9;" Style="{StaticResource Glyph}" />
+                                        </Border>
+                                        <StackPanel Margin="13,0,0,0" VerticalAlignment="Center">
+                                            <TextBlock Text="Состояние ПК" Style="{StaticResource SectionTitle}" />
+                                            <TextBlock Text="Отчёт формируется локально, данные никуда не отправляются."
+                                                       Style="{StaticResource SectionHint}" />
+                                        </StackPanel>
+                                    </StackPanel>
+
+                                    <StackPanel Orientation="Horizontal" HorizontalAlignment="Right"
+                                                VerticalAlignment="Center">
+                                        <Button x:Name="DiagnoseButton" Content="Проверить систему"
+                                                Style="{StaticResource PrimaryButton}" Click="Diagnose_Click" />
+                                        <Button Content="Сохранить отчёт" x:Name="SaveReportButton"
+                                                Style="{StaticResource GhostButton}" IsEnabled="False"
+                                                Margin="8,0,0,0" Click="SaveReport_Click" />
+                                    </StackPanel>
+                                </Grid>
+
+                                <Border x:Name="DiagnoseLogPanel" Background="{StaticResource ConsoleBg}"
+                                        CornerRadius="11" Margin="0,18,0,0" Visibility="Collapsed">
+                                    <TextBox x:Name="DiagnoseLog" Style="{StaticResource LogBox}" Height="450" />
+                                </Border>
+                            </StackPanel>
+                        </Border>
+
+                        <TextBlock x:Name="DiagnoseHint" Margin="0,26,0,0"
+                                   HorizontalAlignment="Center" TextAlignment="Center"
+                                   Foreground="{StaticResource TextMuted}" FontSize="12.5"
+                                   Text="Нажмите «Проверить систему», чтобы получить отчёт о состоянии ПК." />
+                    </StackPanel>
+                </ScrollViewer>
+
+                <!-- ВОССТАНОВЛЕНИЕ -->
+                <ScrollViewer x:Name="PageRepair" VerticalScrollBarVisibility="Auto" Visibility="Collapsed">
+                    <StackPanel>
+                        <TextBlock Text="Восстановление" Style="{StaticResource PageTitle}" />
+                        <TextBlock Text="Починка сети и системных файлов, очистка мусора и точка восстановления."
+                                   Style="{StaticResource PageSubtitle}" />
+
+                        <Border Style="{StaticResource Card}">
+                            <StackPanel>
+                                <StackPanel Orientation="Horizontal">
+                                    <Border Style="{StaticResource IconTile}">
+                                        <TextBlock Text="&#xE774;" Style="{StaticResource Glyph}" />
+                                    </Border>
+                                    <StackPanel Margin="13,0,0,0" VerticalAlignment="Center">
+                                        <TextBlock Text="Сеть" Style="{StaticResource SectionTitle}" />
+                                        <TextBlock Text="Сброс DNS, Winsock, TCP/IP и системного прокси."
+                                                   Style="{StaticResource SectionHint}" />
+                                    </StackPanel>
+                                </StackPanel>
+
+                                <WrapPanel Margin="0,16,0,0">
+                                    <Button Content="Сбросить DNS" Style="{StaticResource GhostButton}"
+                                            Margin="0,0,8,8" Click="FlushDns_Click" />
+                                    <Button Content="Сбросить Winsock" Style="{StaticResource GhostButton}"
+                                            Margin="0,0,8,8" Click="ResetWinsock_Click" />
+                                    <Button Content="Сбросить TCP/IP" Style="{StaticResource GhostButton}"
+                                            Margin="0,0,8,8" Click="ResetTcpIp_Click" />
+                                    <Button Content="Сбросить прокси" Style="{StaticResource GhostButton}"
+                                            Margin="0,0,8,8" Click="ResetProxy_Click" />
+                                </WrapPanel>
+                            </StackPanel>
+                        </Border>
+
+                        <Border Style="{StaticResource Card}">
+                            <StackPanel>
+                                <StackPanel Orientation="Horizontal">
+                                    <Border Style="{StaticResource IconTile}">
+                                        <TextBlock Text="&#xE90F;" Style="{StaticResource Glyph}" />
+                                    </Border>
+                                    <StackPanel Margin="13,0,0,0" VerticalAlignment="Center">
+                                        <TextBlock Text="Системные файлы" Style="{StaticResource SectionTitle}" />
+                                        <TextBlock Text="Проверка и восстановление целостности Windows. Может занять 10–40 минут."
+                                                   Style="{StaticResource SectionHint}" />
+                                    </StackPanel>
+                                </StackPanel>
+
+                                <WrapPanel Margin="0,16,0,0">
+                                    <Button Content="Проверить (SFC)" Style="{StaticResource GhostButton}"
+                                            Margin="0,0,8,8" Click="Sfc_Click" />
+                                    <Button Content="Восстановить образ (DISM)" Style="{StaticResource GhostButton}"
+                                            Margin="0,0,8,8" Click="Dism_Click" />
+                                    <Button Content="Создать точку восстановления" Style="{StaticResource GhostButton}"
+                                            Margin="0,0,8,8" Click="RestorePoint_Click" />
+                                </WrapPanel>
+                            </StackPanel>
+                        </Border>
+
+                        <Border Style="{StaticResource Card}">
+                            <StackPanel>
+                                <StackPanel Orientation="Horizontal">
+                                    <Border Style="{StaticResource IconTile}">
+                                        <TextBlock Text="&#xE74D;" Style="{StaticResource Glyph}" />
+                                    </Border>
+                                    <StackPanel Margin="13,0,0,0" VerticalAlignment="Center">
+                                        <TextBlock Text="Очистка" Style="{StaticResource SectionTitle}" />
+                                        <TextBlock Text="Временные файлы, кэш обновлений, миниатюры, кэш браузеров и корзина."
+                                                   Style="{StaticResource SectionHint}" />
+                                    </StackPanel>
+                                </StackPanel>
+
+                                <ItemsControl x:Name="CleanupList" Margin="0,12,0,0">
+                                    <ItemsControl.ItemTemplate>
+                                        <DataTemplate>
+                                            <Border Background="#F8FAFC" CornerRadius="10" Padding="14,10" Margin="0,0,0,6">
+                                                <Grid>
+                                                    <Grid.ColumnDefinitions>
+                                                        <ColumnDefinition Width="Auto" />
+                                                        <ColumnDefinition Width="*" />
+                                                        <ColumnDefinition Width="Auto" />
+                                                    </Grid.ColumnDefinitions>
+                                                    <CheckBox Grid.Column="0" IsChecked="{Binding IsSelected, Mode=TwoWay}"
+                                                              VerticalAlignment="Center" Margin="0,0,12,0" />
+                                                    <StackPanel Grid.Column="1">
+                                                        <TextBlock Text="{Binding Name}" FontWeight="SemiBold" />
+                                                        <TextBlock Text="{Binding Description}" FontSize="11.5"
+                                                                   Foreground="{StaticResource TextMuted}" />
+                                                        <TextBlock Text="{Binding Status}" FontSize="11"
+                                                                   Foreground="{StaticResource AccentDark}" />
+                                                    </StackPanel>
+                                                    <TextBlock Grid.Column="2" Text="{Binding SizeText}"
+                                                               FontWeight="SemiBold" VerticalAlignment="Center"
+                                                               Margin="12,0,0,0" />
+                                                </Grid>
+                                            </Border>
+                                        </DataTemplate>
+                                    </ItemsControl.ItemTemplate>
+                                </ItemsControl>
+
+                                <StackPanel Orientation="Horizontal" Margin="0,12,0,0">
+                                    <Button x:Name="AnalyzeButton" Content="Анализ" Style="{StaticResource GhostButton}"
+                                            Margin="0,0,8,0" Click="AnalyzeCleanup_Click" />
+                                    <Button x:Name="CleanButton" Content="Очистить выбранное" Style="{StaticResource PrimaryButton}"
+                                            Click="Clean_Click" />
+                                </StackPanel>
+                            </StackPanel>
+                        </Border>
+
+                        <Border Style="{StaticResource Card}">
+                            <StackPanel>
+                                <Grid>
+                                    <StackPanel Orientation="Horizontal">
+                                        <Border Style="{StaticResource IconTile}">
+                                            <TextBlock Text="&#xE81C;" Style="{StaticResource Glyph}" />
+                                        </Border>
+                                        <StackPanel Margin="13,0,0,0" VerticalAlignment="Center">
+                                            <TextBlock Text="Резервные копии" Style="{StaticResource SectionTitle}" />
+                                            <TextBlock Text="Копии реестра, созданные перед применением твиков."
+                                                       Style="{StaticResource SectionHint}" />
+                                        </StackPanel>
+                                    </StackPanel>
+                                    <Button Content="Обновить" Style="{StaticResource GhostButton}"
+                                            HorizontalAlignment="Right" VerticalAlignment="Center"
+                                            Click="RefreshBackups_Click" />
+                                </Grid>
+
+                                <TextBlock x:Name="BackupEmptyText" Text="Резервных копий пока нет."
+                                           Foreground="{StaticResource TextMuted}" FontSize="12"
+                                           Margin="0,14,0,0" />
+
+                                <ListBox x:Name="BackupsList" Height="132" Margin="0,10,0,0"
+                                         BorderThickness="0" Background="Transparent"
+                                         ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                                         SelectionChanged="BackupsList_SelectionChanged">
+                                    <ListBox.ItemContainerStyle>
+                                        <Style TargetType="ListBoxItem">
+                                            <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+                                            <Setter Property="Padding" Value="0" />
+                                            <Setter Property="Template">
+                                                <Setter.Value>
+                                                    <ControlTemplate TargetType="ListBoxItem">
+                                                        <Border x:Name="Bd" Background="Transparent" CornerRadius="10"
+                                                                Padding="12,8" Margin="0,1">
+                                                            <ContentPresenter />
+                                                        </Border>
+                                                        <ControlTemplate.Triggers>
+                                                            <Trigger Property="IsMouseOver" Value="True">
+                                                                <Setter TargetName="Bd" Property="Background" Value="#F8FAFC" />
+                                                            </Trigger>
+                                                            <Trigger Property="IsSelected" Value="True">
+                                                                <Setter TargetName="Bd" Property="Background" Value="#FFFBEB" />
+                                                            </Trigger>
+                                                        </ControlTemplate.Triggers>
+                                                    </ControlTemplate>
+                                                </Setter.Value>
+                                            </Setter>
+                                        </Style>
+                                    </ListBox.ItemContainerStyle>
+                                    <ListBox.ItemTemplate>
+                                        <DataTemplate>
+                                            <StackPanel>
+                                                <TextBlock Text="{Binding Title}" FontWeight="SemiBold" />
+                                                <TextBlock Text="{Binding Details}" FontSize="11.5"
+                                                           Foreground="{StaticResource TextMuted}" />
+                                            </StackPanel>
+                                        </DataTemplate>
+                                    </ListBox.ItemTemplate>
+                                </ListBox>
+
+                                <StackPanel Orientation="Horizontal" Margin="0,10,0,0">
+                                    <Button x:Name="OpenBackupButton" Content="Открыть папку"
+                                            Style="{StaticResource GhostButton}" IsEnabled="False"
+                                            Click="OpenBackup_Click" />
+                                    <Button x:Name="RestoreBackupButton" Content="Восстановить реестр"
+                                            Style="{StaticResource GhostButton}" IsEnabled="False"
+                                            Margin="8,0,0,0" Click="RestoreBackup_Click" />
+                                </StackPanel>
+                            </StackPanel>
+                        </Border>
+
+                        <Border Style="{StaticResource Card}">
+                            <StackPanel>
+                                <Grid Margin="0,0,0,12">
+                                    <TextBlock Text="Журнал" Style="{StaticResource SectionTitle}" />
+                                    <Button x:Name="StopRepairButton" Content="Остановить"
+                                            Style="{StaticResource GhostButton}" HorizontalAlignment="Right"
+                                            Visibility="Collapsed" Click="StopRepair_Click" />
+                                </Grid>
+                                <ProgressBar x:Name="RepairProgress" IsIndeterminate="True" Height="4"
+                                             Margin="0,0,0,10" Visibility="Collapsed"
+                                             Foreground="{StaticResource Accent}" Background="{StaticResource Border}"
+                                             BorderThickness="0" />
+                                <Border Background="{StaticResource ConsoleBg}" CornerRadius="11">
+                                    <TextBox x:Name="RepairLog" Style="{StaticResource LogBox}" Height="170" />
+                                </Border>
+                            </StackPanel>
+                        </Border>
+                    </StackPanel>
+                </ScrollViewer>
+
+                <!-- ОБЛЕГЧЕНИЕ -->
+                <Grid x:Name="PageTweaks" Visibility="Collapsed">
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="*" />
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="Auto" />
+                    </Grid.RowDefinitions>
+
+                    <StackPanel Grid.Row="0">
+                        <TextBlock Text="Облегчение" Style="{StaticResource PageTitle}" />
+                        <TextBlock Text="Отключение телеметрии, рекламы и лишних служб. Каждый пункт можно откатить."
+                                   Style="{StaticResource PageSubtitle}" />
+                    </StackPanel>
+
+                    <Border Grid.Row="1" CornerRadius="14" Padding="16" Margin="0,0,0,12">
+                        <Border.Background>
+                            <LinearGradientBrush StartPoint="0,0" EndPoint="1,1">
+                                <GradientStop Color="#111C2E" Offset="0" />
+                                <GradientStop Color="#1E2B45" Offset="1" />
+                            </LinearGradientBrush>
+                        </Border.Background>
+                        <StackPanel>
+                            <Grid>
+                                <StackPanel Orientation="Horizontal">
+                                    <Border Width="46" Height="46" CornerRadius="12" Background="#F59E0B">
+                                        <TextBlock Text="&#xE945;" FontFamily="Segoe MDL2 Assets" FontSize="20"
+                                                   Foreground="White" HorizontalAlignment="Center"
+                                                   VerticalAlignment="Center" />
+                                    </Border>
+                                    <StackPanel Margin="14,0,0,0" VerticalAlignment="Center">
+                                        <TextBlock Text="Режимы оптимизации" Foreground="White"
+                                                   FontSize="16" FontWeight="SemiBold" />
+                                        <TextBlock Text="Выберите интенсивность. Перед применением создаётся быстрая резервная копия в Документах."
+                                                   Foreground="#9FB0C9" FontSize="12" Margin="0,3,0,0"
+                                                   TextWrapping="Wrap" />
+                                    </StackPanel>
+                                </StackPanel>
+
+                                <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
+                                    <Button x:Name="ApplyModeButton" Content="Применить"
+                                            Style="{StaticResource DarkButton}" Click="ApplyMode_Click" />
+                                    <Button x:Name="ModeRevertButton" Content="Откатить" Style="{StaticResource DarkGhostButton}"
+                                            Margin="8,0,0,0" Click="ModeRevert_Click" />
+                                </StackPanel>
+                            </Grid>
+
+                            <UniformGrid Columns="3" Margin="0,14,0,0">
+                                <RadioButton x:Name="ModeLight" GroupName="mode" Tag="light"
+                                             IsChecked="True" Style="{StaticResource ModeTile}"
+                                             Checked="Mode_Checked">
+                                    <StackPanel>
+                                        <TextBlock Text="Лайт" FontSize="14" FontWeight="SemiBold" />
+                                        <TextBlock Text="Только безопасное" FontSize="11.5" Opacity="0.7"
+                                                   Margin="0,2,0,0" />
+                                        <TextBlock x:Name="ModeLightCount" FontSize="11" Opacity="0.55"
+                                                   Margin="0,7,0,0" />
+                                    </StackPanel>
+                                </RadioButton>
+
+                                <RadioButton x:Name="ModeNormal" GroupName="mode" Tag="normal"
+                                             Style="{StaticResource ModeTile}" Margin="5,0,5,0"
+                                             Checked="Mode_Checked">
+                                    <StackPanel>
+                                        <TextBlock Text="Нормальный" FontSize="14" FontWeight="SemiBold" />
+                                        <TextBlock Text="Баланс" FontSize="11.5" Opacity="0.7"
+                                                   Margin="0,2,0,0" />
+                                        <TextBlock x:Name="ModeNormalCount" FontSize="11" Opacity="0.55"
+                                                   Margin="0,7,0,0" />
+                                    </StackPanel>
+                                </RadioButton>
+
+                                <RadioButton x:Name="ModeMax" GroupName="mode" Tag="max"
+                                             Style="{StaticResource ModeTile}" Margin="10,0,0,0"
+                                             Checked="Mode_Checked">
+                                    <StackPanel>
+                                        <TextBlock Text="Максимальный" FontSize="14" FontWeight="SemiBold" />
+                                        <TextBlock Text="Всё сразу" FontSize="11.5" Opacity="0.7"
+                                                   Margin="0,2,0,0" />
+                                        <TextBlock x:Name="ModeMaxCount" FontSize="11" Opacity="0.55"
+                                                   Margin="0,7,0,0" />
+                                    </StackPanel>
+                                </RadioButton>
+                            </UniformGrid>
+
+                            <TextBlock x:Name="ModeStatus" Foreground="#FBBF24" FontSize="11.5"
+                                       Margin="0,12,0,0" TextWrapping="Wrap" />
+                        </StackPanel>
+                    </Border>
+
+                    <Border Grid.Row="2" Style="{StaticResource Card}" Padding="8" Margin="0,0,0,12">
+                        <ListBox x:Name="TweaksList" BorderThickness="0" Background="Transparent"
+                                 ScrollViewer.HorizontalScrollBarVisibility="Disabled">
+                            <ListBox.GroupStyle>
+                                <GroupStyle>
+                                    <GroupStyle.HeaderTemplate>
+                                        <DataTemplate>
+                                            <TextBlock Text="{Binding Name}" FontWeight="Bold" FontSize="12"
+                                                       Foreground="{StaticResource TextMuted}" Margin="10,12,0,6" />
+                                        </DataTemplate>
+                                    </GroupStyle.HeaderTemplate>
+                                </GroupStyle>
+                            </ListBox.GroupStyle>
+                            <ListBox.ItemContainerStyle>
+                                <Style TargetType="ListBoxItem">
+                                    <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+                                    <Setter Property="Padding" Value="0" />
+                                    <Setter Property="Template">
+                                        <Setter.Value>
+                                            <ControlTemplate TargetType="ListBoxItem">
+                                                <Border x:Name="Bd" Background="Transparent" CornerRadius="10"
+                                                        Padding="10,7" Margin="0,1">
+                                                    <ContentPresenter />
+                                                </Border>
+                                                <ControlTemplate.Triggers>
+                                                    <Trigger Property="IsMouseOver" Value="True">
+                                                        <Setter TargetName="Bd" Property="Background" Value="#F8FAFC" />
+                                                    </Trigger>
+                                                    <Trigger Property="IsSelected" Value="True">
+                                                        <Setter TargetName="Bd" Property="Background" Value="#FFFBEB" />
+                                                    </Trigger>
+                                                </ControlTemplate.Triggers>
+                                            </ControlTemplate>
+                                        </Setter.Value>
+                                    </Setter>
+                                </Style>
+                            </ListBox.ItemContainerStyle>
+                            <ListBox.ItemTemplate>
+                                <DataTemplate>
+                                    <Grid>
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="Auto" />
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="Auto" />
+                                        </Grid.ColumnDefinitions>
+                                        <CheckBox Grid.Column="0" IsChecked="{Binding IsSelected, Mode=TwoWay}"
+                                                  VerticalAlignment="Top" Margin="2,3,12,0" />
+                                        <StackPanel Grid.Column="1">
+                                            <TextBlock Text="{Binding Name}" FontWeight="SemiBold" />
+                                            <TextBlock Text="{Binding Description}" FontSize="11.5"
+                                                       Foreground="{StaticResource TextMuted}" TextWrapping="Wrap"
+                                                       Margin="0,1,0,0" />
+                                            <TextBlock Text="{Binding Status}" FontSize="11"
+                                                       Foreground="{StaticResource AccentDark}" Margin="0,1,0,0" />
+                                        </StackPanel>
+                                        <Border Grid.Column="2" CornerRadius="7" Padding="9,3"
+                                                VerticalAlignment="Top" Margin="10,0,0,0">
+                                            <Border.Style>
+                                                <Style TargetType="Border">
+                                                    <Setter Property="Background" Value="#ECFDF5" />
+                                                    <Style.Triggers>
+                                                        <DataTrigger Binding="{Binding Risk}" Value="medium">
+                                                            <Setter Property="Background" Value="#FFF7ED" />
+                                                        </DataTrigger>
+                                                        <DataTrigger Binding="{Binding Risk}" Value="high">
+                                                            <Setter Property="Background" Value="#FEF2F2" />
+                                                        </DataTrigger>
+                                                    </Style.Triggers>
+                                                </Style>
+                                            </Border.Style>
+                                            <TextBlock Text="{Binding RiskLabel}" FontSize="10.5"
+                                                       Foreground="{StaticResource TextMuted}" />
+                                        </Border>
+                                    </Grid>
+                                </DataTemplate>
+                            </ListBox.ItemTemplate>
+                        </ListBox>
+                    </Border>
+
+                    <StackPanel Grid.Row="3" Orientation="Horizontal" Margin="0,0,0,2">
+                        <Button Content="Выбрать все" Style="{StaticResource GhostButton}"
+                                Margin="0,0,8,0" Click="SelectAllTweaks_Click" />
+                        <Button Content="Снять все" Style="{StaticResource GhostButton}"
+                                Margin="0,0,14,0" Click="ClearTweaks_Click" />
+                        <Button x:Name="ApplyTweaksButton" Content="Применить выбранные"
+                                Style="{StaticResource PrimaryButton}" Click="ApplyTweaks_Click" />
+                        <Button x:Name="RevertTweaksButton" Content="Откатить выбранные" Style="{StaticResource GhostButton}"
+                                Margin="10,0,0,0" Click="RevertTweaks_Click" />
+                        <Button x:Name="RevertAllButton" Content="Откатить всё" Style="{StaticResource GhostButton}"
+                                Margin="10,0,0,0" Click="RevertAllTweaks_Click" />
+                        <TextBlock x:Name="TweakStatus" VerticalAlignment="Center" Margin="14,0,0,0"
+                                   Foreground="{StaticResource TextMuted}" />
+                    </StackPanel>
+
+                    <Border x:Name="TweakLogPanel" Grid.Row="4" Background="{StaticResource ConsoleBg}"
+                            CornerRadius="11" Margin="0,10,0,0" Visibility="Collapsed">
+                        <TextBox x:Name="TweakLog" Style="{StaticResource LogBox}" Height="85" />
+                    </Border>
+                </Grid>
+
+                <!-- ПРОГРАММЫ -->
+                <Grid x:Name="PagePrograms" Visibility="Collapsed">
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="*" />
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="Auto" />
+                    </Grid.RowDefinitions>
+
+                    <StackPanel Grid.Row="0">
+                        <TextBlock Text="Программы" Style="{StaticResource PageTitle}" />
+                        <TextBlock Text="Установка популярных приложений через winget. Отметьте нужные и нажмите «Установить»."
+                                   Style="{StaticResource PageSubtitle}" />
+                    </StackPanel>
+
+                    <Border Grid.Row="1" Style="{StaticResource Card}" Padding="14" Margin="0,0,0,12">
+                        <Grid>
+                            <StackPanel Orientation="Horizontal">
+                                <Button Content="Выбрать все" Style="{StaticResource GhostButton}"
+                                        Margin="0,0,8,0" Click="SelectAllPrograms_Click" />
+                                <Button Content="Снять все" Style="{StaticResource GhostButton}"
+                                        Margin="0,0,8,0" Click="ClearPrograms_Click" />
+                                <Button Content="Обновить" Style="{StaticResource GhostButton}"
+                                        Click="RefreshPrograms_Click" />
+                            </StackPanel>
+                            <TextBlock Text="Chrome · Steam · 7-Zip · qBittorrent и другие"
+                                       Foreground="{StaticResource TextMuted}" VerticalAlignment="Center"
+                                       HorizontalAlignment="Right" FontSize="12" />
+                        </Grid>
+                    </Border>
+
+                    <Border Grid.Row="2" Style="{StaticResource Card}" Padding="8" Margin="0,0,0,12">
+                        <ListBox x:Name="ProgramList" BorderThickness="0" Background="Transparent"
+                                 ScrollViewer.HorizontalScrollBarVisibility="Disabled">
+                            <ListBox.ItemContainerStyle>
+                                <Style TargetType="ListBoxItem">
+                                    <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+                                    <Setter Property="Padding" Value="0" />
+                                    <Setter Property="Template">
+                                        <Setter.Value>
+                                            <ControlTemplate TargetType="ListBoxItem">
+                                                <Border x:Name="Bd" Background="Transparent" CornerRadius="10"
+                                                        Padding="10,8" Margin="0,1">
+                                                    <ContentPresenter />
+                                                </Border>
+                                                <ControlTemplate.Triggers>
+                                                    <Trigger Property="IsMouseOver" Value="True">
+                                                        <Setter TargetName="Bd" Property="Background" Value="#F8FAFC" />
+                                                    </Trigger>
+                                                </ControlTemplate.Triggers>
+                                            </ControlTemplate>
+                                        </Setter.Value>
+                                    </Setter>
+                                </Style>
+                            </ListBox.ItemContainerStyle>
+                            <ListBox.ItemTemplate>
+                                <DataTemplate>
+                                    <Grid>
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="Auto" />
+                                            <ColumnDefinition Width="Auto" />
+                                            <ColumnDefinition Width="*" />
+                                        </Grid.ColumnDefinitions>
+                                        <CheckBox Grid.Column="0" IsChecked="{Binding IsSelected, Mode=TwoWay}"
+                                                  IsEnabled="{Binding CanSelect}"
+                                                  VerticalAlignment="Center" Margin="2,0,12,0" />
+                                        <Border Grid.Column="1" Width="40" Height="40" CornerRadius="12"
+                                                Background="#FFFFFF" BorderBrush="{StaticResource Border}"
+                                                BorderThickness="1" VerticalAlignment="Center"
+                                                Margin="0,0,14,0">
+                                            <Grid>
+                                                <TextBlock Text="{Binding Initials}" FontWeight="Bold" FontSize="13"
+                                                           Foreground="{StaticResource AccentDark}"
+                                                           HorizontalAlignment="Center" VerticalAlignment="Center">
+                                                    <TextBlock.Style>
+                                                        <Style TargetType="TextBlock">
+                                                            <Setter Property="Visibility" Value="Collapsed" />
+                                                            <Style.Triggers>
+                                                                <DataTrigger Binding="{Binding HasIcon}" Value="False">
+                                                                    <Setter Property="Visibility" Value="Visible" />
+                                                                </DataTrigger>
+                                                            </Style.Triggers>
+                                                        </Style>
+                                                    </TextBlock.Style>
+                                                </TextBlock>
+                                                <Image Source="{Binding IconSource}" Width="26" Height="26"
+                                                       Stretch="Uniform"
+                                                       RenderOptions.BitmapScalingMode="HighQuality">
+                                                    <Image.Style>
+                                                        <Style TargetType="Image">
+                                                            <Style.Triggers>
+                                                                <DataTrigger Binding="{Binding HasIcon}" Value="False">
+                                                                    <Setter Property="Visibility" Value="Collapsed" />
+                                                                </DataTrigger>
+                                                            </Style.Triggers>
+                                                        </Style>
+                                                    </Image.Style>
+                                                </Image>
+                                            </Grid>
+                                        </Border>
+                                        <StackPanel Grid.Column="2" VerticalAlignment="Center">
+                                            <TextBlock Text="{Binding Name}" FontWeight="SemiBold" />
+                                            <TextBlock FontSize="11.5" Foreground="{StaticResource TextMuted}">
+                                                <Run Text="{Binding Description, Mode=OneWay}" />
+                                                <Run Text=" · " />
+                                                <Run Text="{Binding WingetId, Mode=OneWay}" />
+                                            </TextBlock>
+                                            <TextBlock Text="{Binding Status}" FontSize="11">
+                                                <TextBlock.Style>
+                                                    <Style TargetType="TextBlock">
+                                                        <Setter Property="Foreground" Value="{StaticResource AccentDark}" />
+                                                        <Style.Triggers>
+                                                            <DataTrigger Binding="{Binding IsInstalled}" Value="True">
+                                                                <Setter Property="Foreground" Value="{StaticResource Success}" />
+                                                                <Setter Property="FontWeight" Value="SemiBold" />
+                                                            </DataTrigger>
+                                                        </Style.Triggers>
+                                                    </Style>
+                                                </TextBlock.Style>
+                                            </TextBlock>
+                                        </StackPanel>
+                                    </Grid>
+                                </DataTemplate>
+                            </ListBox.ItemTemplate>
+                        </ListBox>
+                    </Border>
+
+                    <StackPanel Grid.Row="3" Orientation="Horizontal">
+                        <Button x:Name="InstallProgramsButton" Content="Установить выбранные"
+                                Style="{StaticResource PrimaryButton}" Click="InstallPrograms_Click" />
+                        <TextBlock x:Name="ProgramStatus" VerticalAlignment="Center" Margin="14,0,0,0"
+                                   Foreground="{StaticResource TextMuted}" />
+                    </StackPanel>
+
+                    <Border x:Name="ProgramLogPanel" Grid.Row="4" Background="{StaticResource ConsoleBg}"
+                            CornerRadius="11" Margin="0,12,0,0" Visibility="Collapsed">
+                        <TextBox x:Name="ProgramLog" Style="{StaticResource LogBox}" Height="120" />
+                    </Border>
+                </Grid>
+
+                <!-- ПОМОЩЬ -->
+                <ScrollViewer x:Name="PageHelp" VerticalScrollBarVisibility="Auto" Visibility="Collapsed">
+                    <StackPanel>
+                        <TextBlock Text="Помощь" Style="{StaticResource PageTitle}" />
+                        <TextBlock Text="Сведения о программе, журналы и полезные ссылки."
+                                   Style="{StaticResource PageSubtitle}" />
+
+                        <Border Style="{StaticResource Card}">
+                            <StackPanel>
+                                <StackPanel Orientation="Horizontal">
+                                    <Border Style="{StaticResource IconTile}">
+                                        <TextBlock Text="&#xE946;" Style="{StaticResource Glyph}" />
+                                    </Border>
+                                    <StackPanel Margin="13,0,0,0" VerticalAlignment="Center">
+                                        <TextBlock Text="BarsTune 0.1" Style="{StaticResource SectionTitle}" />
+                                        <TextBlock Text="Открытая утилита без телеметрии и подписок."
+                                                   Style="{StaticResource SectionHint}" />
+                                    </StackPanel>
+                                </StackPanel>
+
+                                <TextBlock TextWrapping="Wrap" Foreground="{StaticResource TextMuted}"
+                                           Margin="0,16,0,0"
+                                           Text="Все действия выполняются локально. Твики сохраняют прежние значения и могут быть откачены. Перед изменениями рекомендуется создать точку восстановления." />
+
+                                <WrapPanel Margin="0,18,0,0">
+                                    <Button Content="Открыть папку журналов" Style="{StaticResource GhostButton}"
+                                            Margin="0,0,8,8" Click="OpenLogs_Click" />
+                                    <Button Content="Папка программы" Style="{StaticResource GhostButton}"
+                                            Margin="0,0,8,8" Click="OpenAppFolder_Click" />
+                                    <Button Content="WinUtil (Chris Titus)" Style="{StaticResource GhostButton}"
+                                            Margin="0,0,8,8" Click="OpenWinUtil_Click" />
+                                </WrapPanel>
+                            </StackPanel>
+                        </Border>
+
+                        <Border Style="{StaticResource Card}">
+                            <StackPanel>
+                                <TextBlock Text="Безопасность" Style="{StaticResource SectionTitle}" />
+                                <TextBlock TextWrapping="Wrap" Foreground="{StaticResource TextMuted}" Margin="0,8,0,0"
+                                           Text="Приложение запускается от имени администратора — без этого службы и реестр изменить нельзя. Некоторые изменения (службы, гибернация, схема питания) применяются полностью после перезагрузки." />
+                            </StackPanel>
+                        </Border>
+                    </StackPanel>
+                </ScrollViewer>
+
+            </Grid>
+
+            <Border Grid.Row="1" Background="White" BorderBrush="{StaticResource Border}"
+                    BorderThickness="0,1,0,0" Padding="30,9">
+                <Grid>
+                    <TextBlock x:Name="StatusText" Text="Готово" FontSize="12"
+                               Foreground="{StaticResource TextMuted}" VerticalAlignment="Center" />
+                    <ProgressBar x:Name="GlobalProgress" IsIndeterminate="True" Width="150" Height="4"
+                                 HorizontalAlignment="Right" VerticalAlignment="Center"
+                                 Visibility="Collapsed"
+                                 Foreground="{StaticResource Accent}" Background="{StaticResource Border}"
+                                 BorderThickness="0" />
+                </Grid>
+            </Border>
+        </Grid>
+    </Grid>
+</Window>

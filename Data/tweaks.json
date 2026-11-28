@@ -1,0 +1,294 @@
+{
+  "tweaks": [
+    {
+      "id": "telemetry",
+      "name": "Отключить телеметрию",
+      "description": "Запрещает сбор диагностических данных и отключает службы DiagTrack и dmwappushservice.",
+      "category": "Приватность",
+      "risk": "low",
+      "apply": [
+        { "type": "registry", "path": "HKLM\\SOFTWARE\\Policies\\Microsoft\\Windows\\DataCollection", "name": "AllowTelemetry", "kind": "DWord", "value": "0" },
+        { "type": "service", "service": "DiagTrack", "start": "Disabled" },
+        { "type": "service", "service": "dmwappushservice", "start": "Disabled" }
+      ],
+      "revert": [
+        { "type": "registry", "path": "HKLM\\SOFTWARE\\Policies\\Microsoft\\Windows\\DataCollection", "name": "AllowTelemetry", "kind": "DWord", "value": "1" },
+        { "type": "service", "service": "DiagTrack", "start": "Automatic" },
+        { "type": "service", "service": "dmwappushservice", "start": "Manual" }
+      ]
+    },
+    {
+      "id": "ads",
+      "name": "Отключить рекламу и рекомендации",
+      "description": "Убирает рекламные баннеры, подсказки и рекомендации в меню Пуск, Параметрах и Проводнике.",
+      "category": "Приватность",
+      "risk": "low",
+      "apply": [
+        { "type": "registry", "path": "HKCU\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\ContentDeliveryManager", "name": "SubscribedContent-338388Enabled", "kind": "DWord", "value": "0" },
+        { "type": "registry", "path": "HKCU\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\ContentDeliveryManager", "name": "SubscribedContent-338389Enabled", "kind": "DWord", "value": "0" },
+        { "type": "registry", "path": "HKCU\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\ContentDeliveryManager", "name": "SubscribedContent-353694Enabled", "kind": "DWord", "value": "0" },
+        { "type": "registry", "path": "HKCU\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\ContentDeliveryManager", "name": "SystemPaneSuggestionsEnabled", "kind": "DWord", "value": "0" }
+      ],
+      "revert": [
+        { "type": "registry", "path": "HKCU\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\ContentDeliveryManager", "name": "SubscribedContent-338388Enabled", "kind": "DWord", "value": "1" },
+        { "type": "registry", "path": "HKCU\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\ContentDeliveryManager", "name": "SubscribedContent-338389Enabled", "kind": "DWord", "value": "1" },
+        { "type": "registry", "path": "HKCU\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\ContentDeliveryManager", "name": "SubscribedContent-353694Enabled", "kind": "DWord", "value": "1" },
+        { "type": "registry", "path": "HKCU\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\ContentDeliveryManager", "name": "SystemPaneSuggestionsEnabled", "kind": "DWord", "value": "1" }
+      ]
+    },
+    {
+      "id": "activity-history",
+      "name": "Отключить историю активности",
+      "description": "Windows перестаёт сохранять и отправлять историю действий пользователя.",
+      "category": "Приватность",
+      "risk": "low",
+      "apply": [
+        { "type": "registry", "path": "HKCU\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Privacy", "name": "PublishUserActivities", "kind": "DWord", "value": "0" }
+      ],
+      "revert": [
+        { "type": "registry", "path": "HKCU\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Privacy", "name": "PublishUserActivities", "kind": "DWord", "value": "1" }
+      ]
+    },
+    {
+      "id": "consumer-features",
+      "name": "Отключить автоматические приложения",
+      "description": "Windows не устанавливает сам рекламные и рекомендованные приложения.",
+      "category": "Приватность",
+      "risk": "low",
+      "apply": [
+        { "type": "registry", "path": "HKLM\\SOFTWARE\\Policies\\Microsoft\\Windows\\CloudContent", "name": "DisableWindowsConsumerFeatures", "kind": "DWord", "value": "1" }
+      ],
+      "revert": [
+        { "type": "registry", "path": "HKLM\\SOFTWARE\\Policies\\Microsoft\\Windows\\CloudContent", "name": "DisableWindowsConsumerFeatures", "kind": "DWord", "value": "0" }
+      ]
+    },
+    {
+      "id": "delivery-optimization",
+      "name": "Ограничить раздачу обновлений",
+      "description": "Запрещает компьютеру раздавать скачанные обновления другим устройствам в сети.",
+      "category": "Приватность",
+      "risk": "low",
+      "apply": [
+        { "type": "registry", "path": "HKLM\\SOFTWARE\\Policies\\Microsoft\\Windows\\DeliveryOptimization", "name": "DODownloadMode", "kind": "DWord", "value": "0" }
+      ],
+      "revert": [
+        { "type": "registry", "path": "HKLM\\SOFTWARE\\Policies\\Microsoft\\Windows\\DeliveryOptimization", "name": "DODownloadMode", "kind": "DWord", "value": "1" }
+      ]
+    },
+    {
+      "id": "cortana",
+      "name": "Отключить Cortana",
+      "description": "Запрещает работу голосового помощника Cortana.",
+      "category": "Приватность",
+      "risk": "low",
+      "apply": [
+        { "type": "registry", "path": "HKLM\\SOFTWARE\\Policies\\Microsoft\\Windows\\Windows Search", "name": "AllowCortana", "kind": "DWord", "value": "0" }
+      ],
+      "revert": [
+        { "type": "registry", "path": "HKLM\\SOFTWARE\\Policies\\Microsoft\\Windows\\Windows Search", "name": "AllowCortana", "kind": "DWord", "value": "1" }
+      ]
+    },
+    {
+      "id": "cortana-remove",
+      "name": "Удалить приложение Cortana",
+      "description": "Удаляет Cortana у всех пользователей и запрещает установку новым профилям. Действие необратимо.",
+      "category": "Приватность",
+      "risk": "low",
+      "apply": [
+        { "type": "command", "command": "powershell -NoProfile -ExecutionPolicy Bypass -Command \"Get-AppxPackage -AllUsers *Cortana* | Remove-AppxPackage -AllUsers -ErrorAction SilentlyContinue; Get-AppxPackage -AllUsers *549981C3F5F10* | Remove-AppxPackage -AllUsers -ErrorAction SilentlyContinue; Get-AppxProvisionedPackage -Online | Where-Object { $_.DisplayName -like '*Cortana*' -or $_.DisplayName -like '*549981C3F5F10*' } | Remove-AppxProvisionedPackage -Online -ErrorAction SilentlyContinue\"" }
+      ],
+      "revert": []
+    },
+    {
+      "id": "bing-search",
+      "name": "Убрать Bing из поиска",
+      "description": "В меню Пуск остаются только локальные результаты, без веб-подсказок.",
+      "category": "Приватность",
+      "risk": "low",
+      "apply": [
+        { "type": "registry", "path": "HKCU\\SOFTWARE\\Policies\\Microsoft\\Windows\\Explorer", "name": "DisableSearchBoxSuggestions", "kind": "DWord", "value": "1" }
+      ],
+      "revert": [
+        { "type": "registry", "path": "HKCU\\SOFTWARE\\Policies\\Microsoft\\Windows\\Explorer", "name": "DisableSearchBoxSuggestions", "kind": "DWord", "value": "0" }
+      ]
+    },
+    {
+      "id": "store-web-search",
+      "name": "Отключить веб-поиск Windows",
+      "description": "Поиск в системе не обращается к интернету.",
+      "category": "Приватность",
+      "risk": "low",
+      "apply": [
+        { "type": "registry", "path": "HKLM\\SOFTWARE\\Policies\\Microsoft\\Windows\\Windows Search", "name": "DisableWebSearch", "kind": "DWord", "value": "1" }
+      ],
+      "revert": [
+        { "type": "registry", "path": "HKLM\\SOFTWARE\\Policies\\Microsoft\\Windows\\Windows Search", "name": "DisableWebSearch", "kind": "DWord", "value": "0" }
+      ]
+    },
+    {
+      "id": "widgets",
+      "name": "Скрыть виджеты",
+      "description": "Убирает кнопку виджетов с панели задач.",
+      "category": "Интерфейс",
+      "risk": "low",
+      "apply": [
+        { "type": "registry", "path": "HKCU\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced", "name": "TaskbarDa", "kind": "DWord", "value": "0" }
+      ],
+      "revert": [
+        { "type": "registry", "path": "HKCU\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced", "name": "TaskbarDa", "kind": "DWord", "value": "1" }
+      ]
+    },
+    {
+      "id": "file-extensions",
+      "name": "Показывать расширения файлов",
+      "description": "В Проводнике отображаются расширения (.exe, .txt и т.д.).",
+      "category": "Интерфейс",
+      "risk": "low",
+      "apply": [
+        { "type": "registry", "path": "HKCU\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced", "name": "HideFileExt", "kind": "DWord", "value": "0" }
+      ],
+      "revert": [
+        { "type": "registry", "path": "HKCU\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced", "name": "HideFileExt", "kind": "DWord", "value": "1" }
+      ]
+    },
+    {
+      "id": "notifications",
+      "name": "Отключить уведомления",
+      "description": "Отключает всплывающие уведомления приложений.",
+      "category": "Интерфейс",
+      "risk": "low",
+      "apply": [
+        { "type": "registry", "path": "HKCU\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\PushNotifications", "name": "ToastEnabled", "kind": "DWord", "value": "0" }
+      ],
+      "revert": [
+        { "type": "registry", "path": "HKCU\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\PushNotifications", "name": "ToastEnabled", "kind": "DWord", "value": "1" }
+      ]
+    },
+    {
+      "id": "background-apps",
+      "name": "Отключить фоновые приложения",
+      "description": "Приложения из Store не работают в фоне и не расходуют ресурсы.",
+      "category": "Производительность",
+      "risk": "low",
+      "apply": [
+        { "type": "registry", "path": "HKCU\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\BackgroundAccessApplications", "name": "GlobalUserDisabled", "kind": "DWord", "value": "1" }
+      ],
+      "revert": [
+        { "type": "registry", "path": "HKCU\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\BackgroundAccessApplications", "name": "GlobalUserDisabled", "kind": "DWord", "value": "0" }
+      ]
+    },
+    {
+      "id": "hibernation",
+      "name": "Отключить гибернацию",
+      "description": "Освобождает место на диске (hiberfil.sys) и убирает спящий режим.",
+      "category": "Производительность",
+      "risk": "medium",
+      "apply": [
+        { "type": "command", "command": "powercfg /hibernate off" }
+      ],
+      "revert": [
+        { "type": "command", "command": "powercfg /hibernate on" }
+      ]
+    },
+    {
+      "id": "xbox-services",
+      "name": "Отключить службы Xbox",
+      "description": "Останавливает фоновые службы Xbox, если вы не играете в игры из Microsoft Store.",
+      "category": "Службы",
+      "risk": "medium",
+      "apply": [
+        { "type": "service", "service": "XblAuthManager", "start": "Disabled" },
+        { "type": "service", "service": "XblGameSave", "start": "Disabled" },
+        { "type": "service", "service": "XboxNetApiSvc", "start": "Disabled" }
+      ],
+      "revert": [
+        { "type": "service", "service": "XblAuthManager", "start": "Manual" },
+        { "type": "service", "service": "XblGameSave", "start": "Manual" },
+        { "type": "service", "service": "XboxNetApiSvc", "start": "Manual" }
+      ]
+    },
+    {
+      "id": "remote-registry",
+      "name": "Отключить удалённый реестр",
+      "description": "Закрывает сетевой доступ к реестру компьютера.",
+      "category": "Службы",
+      "risk": "medium",
+      "apply": [
+        { "type": "service", "service": "RemoteRegistry", "start": "Disabled" }
+      ],
+      "revert": [
+        { "type": "service", "service": "RemoteRegistry", "start": "Manual" }
+      ]
+    },
+    {
+      "id": "fax",
+      "name": "Отключить факс",
+      "description": "Останавливает службу факса, если она не используется.",
+      "category": "Службы",
+      "risk": "medium",
+      "apply": [
+        { "type": "service", "service": "Fax", "start": "Disabled" }
+      ],
+      "revert": [
+        { "type": "service", "service": "Fax", "start": "Manual" }
+      ]
+    },
+    {
+      "id": "utc-time",
+      "name": "Хранить время в UTC",
+      "description": "Устраняет сдвиг времени при двойной загрузке с Linux.",
+      "category": "Производительность",
+      "risk": "medium",
+      "apply": [
+        { "type": "registry", "path": "HKLM\\SYSTEM\\CurrentControlSet\\Control\\TimeZoneInformation", "name": "RealTimeIsUniversal", "kind": "DWord", "value": "1" }
+      ],
+      "revert": [
+        { "type": "registry", "path": "HKLM\\SYSTEM\\CurrentControlSet\\Control\\TimeZoneInformation", "name": "RealTimeIsUniversal", "kind": "DWord", "value": "0" }
+      ]
+    },
+    {
+      "id": "game-dvr",
+      "name": "Отключить Game DVR",
+      "description": "Отключает фоновую запись игр, которая снижает FPS.",
+      "category": "Игры",
+      "risk": "low",
+      "apply": [
+        { "type": "registry", "path": "HKCU\\System\\GameConfigStore", "name": "GameDVR_Enabled", "kind": "DWord", "value": "0" },
+        { "type": "registry", "path": "HKCU\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\GameDVR", "name": "AppCaptureEnabled", "kind": "DWord", "value": "0" }
+      ],
+      "revert": [
+        { "type": "registry", "path": "HKCU\\System\\GameConfigStore", "name": "GameDVR_Enabled", "kind": "DWord", "value": "1" },
+        { "type": "registry", "path": "HKCU\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\GameDVR", "name": "AppCaptureEnabled", "kind": "DWord", "value": "1" }
+      ]
+    },
+    {
+      "id": "max-performance",
+      "name": "Максимальная производительность",
+      "description": "Схема «Ultimate Performance», отключение троттлинга процессора, сетевого троттлинга, Game DVR и фоновых приложений.",
+      "category": "Производительность",
+      "risk": "medium",
+      "apply": [
+        { "type": "powerplan", "value": "ultimate" },
+        { "type": "registry", "path": "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\VisualEffects", "name": "VisualFXSetting", "kind": "DWord", "value": "2" },
+        { "type": "registry", "path": "HKCU\\Control Panel\\Desktop", "name": "MenuShowDelay", "kind": "String", "value": "0" },
+        { "type": "registry", "path": "HKLM\\SYSTEM\\CurrentControlSet\\Control\\Power\\PowerThrottling", "name": "PowerThrottlingOff", "kind": "DWord", "value": "1" },
+        { "type": "registry", "path": "HKLM\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Multimedia\\SystemProfile", "name": "NetworkThrottlingIndex", "kind": "DWord", "value": "4294967295" },
+        { "type": "registry", "path": "HKLM\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Multimedia\\SystemProfile", "name": "SystemResponsiveness", "kind": "DWord", "value": "0" },
+        { "type": "registry", "path": "HKLM\\SOFTWARE\\Policies\\Microsoft\\Windows\\GameDVR", "name": "AllowGameDVR", "kind": "DWord", "value": "0" },
+        { "type": "registry", "path": "HKCU\\System\\GameConfigStore", "name": "GameDVR_Enabled", "kind": "DWord", "value": "0" },
+        { "type": "registry", "path": "HKCU\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\BackgroundAccessApplications", "name": "GlobalUserDisabled", "kind": "DWord", "value": "1" }
+      ],
+      "revert": [
+        { "type": "powerplan", "value": "381b4222-f694-41f0-9685-ff5bb260df2e" },
+        { "type": "registry", "path": "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\VisualEffects", "name": "VisualFXSetting", "kind": "DWord", "value": "0" },
+        { "type": "registry", "path": "HKCU\\Control Panel\\Desktop", "name": "MenuShowDelay", "kind": "String", "value": "400" },
+        { "type": "registry", "path": "HKLM\\SYSTEM\\CurrentControlSet\\Control\\Power\\PowerThrottling", "name": "PowerThrottlingOff", "kind": "DWord", "value": "0" },
+        { "type": "registry", "path": "HKLM\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Multimedia\\SystemProfile", "name": "NetworkThrottlingIndex", "kind": "DWord", "value": "10" },
+        { "type": "registry", "path": "HKLM\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Multimedia\\SystemProfile", "name": "SystemResponsiveness", "kind": "DWord", "value": "20" },
+        { "type": "registry", "path": "HKLM\\SOFTWARE\\Policies\\Microsoft\\Windows\\GameDVR", "name": "AllowGameDVR", "kind": "DWord", "value": "1" },
+        { "type": "registry", "path": "HKCU\\System\\GameConfigStore", "name": "GameDVR_Enabled", "kind": "DWord", "value": "1" },
+        { "type": "registry", "path": "HKCU\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\BackgroundAccessApplications", "name": "GlobalUserDisabled", "kind": "DWord", "value": "0" }
+      ]
+    }
+  ]
+}

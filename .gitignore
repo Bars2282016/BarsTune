@@ -1,0 +1,7 @@
+# Сборка
+bin/
+obj/
+dist/
+dist.tmp/
+*.user
+.vs/

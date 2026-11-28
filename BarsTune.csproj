@@ -1,0 +1,25 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <UseWPF>true</UseWPF>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <AssemblyName>BarsTune</AssemblyName>
+    <RootNamespace>BarsTune</RootNamespace>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <ApplicationIcon>Assets\app.ico</ApplicationIcon>
+    <Version>0.1.0</Version>
+    <Authors>BarsTune</Authors>
+    <Product>BarsTune</Product>
+    <Description>Оптимизация и обслуживание Windows</Description>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <EmbeddedResource Include="Data\tweaks.json" />
+    <Resource Include="Assets\app.ico" />
+    <Resource Include="Assets\icons\*.png" />
+  </ItemGroup>
+
+</Project>

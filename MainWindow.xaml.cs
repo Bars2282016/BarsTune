@@ -1,0 +1,1079 @@
+using System.Collections.ObjectModel;
+using System.ComponentModel;
+using System.Diagnostics;
+using System.IO;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Data;
+using Microsoft.Win32;
+using BarsTune.Models;
+using BarsTune.Services;
+
+namespace BarsTune;
+
+public partial class MainWindow : Window
+{
+    private readonly TweakService _tweakService = new();
+    private readonly CleanupService _cleanupService = new();
+    private readonly ProgramService _programService = new();
+    private readonly DiagnosticsService _diagnosticsService = new();
+    private readonly RepairService _repairService = new();
+    private readonly BackupService _backupService = new();
+
+    private string _modeId = "light";
+    private bool _tweaksBusy;
+    private bool _repairBusy;
+    private bool _cleanupBusy;
+    private bool _programsBusy;
+    private bool _programsCheckBusy;
+
+    private bool IsBusy => _tweaksBusy || _repairBusy || _cleanupBusy || _programsBusy;
+
+    private readonly ObservableCollection<TweakItem> _tweaks = new();
+    private readonly ObservableCollection<AppItem> _programs = new();
+    private readonly ObservableCollection<CleanupArea> _cleanupAreas = new();
+    private readonly ObservableCollection<BackupInfo> _backups = new();
+    private readonly HashSet<int> _shownPages = new();
+    private CancellationTokenSource? _repairCts;
+    private DateTime _lastCleanupAnalysis = DateTime.MinValue;
+
+    public MainWindow()
+    {
+        InitializeComponent();
+
+        AdminBadge.Text = DiagnosticsService.IsAdministrator()
+            ? "Администратор: да"
+            : "Администратор: нет";
+
+        LoadTweaks();
+        LoadPrograms();
+        LoadCleanupAreas();
+
+        BackupsList.ItemsSource = _backups;
+        RefreshBackups();
+        UpdateGlobalProgress();
+
+        SetStatus($"Готово · твиков: {_tweaks.Count} · программ: {_programs.Count}");
+    }
+
+    private async void Window_Loaded(object sender, RoutedEventArgs e)
+        => await RefreshInstalledProgramsAsync();
+
+    private void ShowProgress() => GlobalProgress.Visibility = Visibility.Visible;
+
+    private void HideProgress()
+    {
+        GlobalProgress.Visibility = Visibility.Collapsed;
+        UpdateGlobalProgress();
+    }
+
+    private void UpdateGlobalProgress()
+    {
+        if (GlobalProgress is not null)
+            GlobalProgress.Visibility = IsBusy ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    private void LoadTweaks()
+    {
+        foreach (var tweak in _tweakService.LoadCatalog())
+        {
+            var item = new TweakItem(tweak);
+            if (_tweakService.IsApplied(tweak.Id))
+                item.Status = "применено";
+            _tweaks.Add(item);
+        }
+
+        var view = CollectionViewSource.GetDefaultView(_tweaks);
+        view.GroupDescriptions.Add(new PropertyGroupDescription(nameof(TweakItem.Category)));
+        TweaksList.ItemsSource = view;
+
+        ModeLightCount.Text = $"{CountMode(TweakModes.Light)} твиков";
+        ModeNormalCount.Text = $"{CountMode(TweakModes.Normal)} твиков";
+        ModeMaxCount.Text = $"{CountMode(TweakModes.Max)} твиков";
+    }
+
+    private int CountMode(TweakMode mode) =>
+        _tweaks.Count(t => mode.TweakIds.Contains(t.Tweak.Id));
+
+    private void LoadPrograms()
+    {
+        foreach (var def in ProgramService.Catalog)
+            _programs.Add(new AppItem(def));
+
+        ProgramList.ItemsSource = _programs;
+    }
+
+    private void LoadCleanupAreas()
+    {
+        foreach (var area in CleanupService.CreateAreas())
+            _cleanupAreas.Add(area);
+
+        CleanupList.ItemsSource = _cleanupAreas;
+    }
+
+    private void SetStatus(string text) => StatusText.Text = text;
+
+    private void SetTweakButtonsEnabled(bool enabled)
+    {
+        ApplyModeButton.IsEnabled = enabled;
+        ModeRevertButton.IsEnabled = enabled;
+        ApplyTweaksButton.IsEnabled = enabled;
+        RevertTweaksButton.IsEnabled = enabled;
+    }
+
+    private void Window_Closing(object? sender, CancelEventArgs e)
+    {
+        if (!IsBusy)
+            return;
+
+        var answer = MessageBox.Show(this,
+            "Операция ещё выполняется. Если закрыть приложение сейчас, часть изменений может не попасть в журнал отката.\n\nЗакрыть?",
+            "BarsTune", MessageBoxButton.YesNo, MessageBoxImage.Warning);
+
+        if (answer != MessageBoxResult.Yes)
+            e.Cancel = true;
+    }
+
+    // ---------- Навигация ----------
+
+    private void Nav_Checked(object sender, RoutedEventArgs e)
+    {
+        if (sender is not RadioButton { Tag: string tag } || !int.TryParse(tag, out var index))
+            return;
+
+        if (PageDiag is null || PageRepair is null || PageTweaks is null ||
+            PagePrograms is null || PageHelp is null)
+            return;
+
+        FrameworkElement[] pages = { PageDiag, PageRepair, PageTweaks, PagePrograms, PageHelp };
+        for (var i = 0; i < pages.Length; i++)
+            pages[i].Visibility = i == index ? Visibility.Visible : Visibility.Collapsed;
+
+        // при первом показе страницы возвращаем прокрутку наверх,
+        // иначе WPF может подтянуть в вид случайный элемент
+        if (pages[index] is ScrollViewer viewer && _shownPages.Add(index))
+            Dispatcher.BeginInvoke(new Action(viewer.ScrollToTop),
+                System.Windows.Threading.DispatcherPriority.Loaded);
+
+        if (index == 3 && IsLoaded)
+            _ = RefreshInstalledProgramsAsync();
+
+        if (index == 1 && IsLoaded)
+        {
+            RefreshBackups();
+            _ = AutoAnalyzeCleanupAsync();
+        }
+    }
+
+    // ---------- Режимы ----------
+
+    private void Mode_Checked(object sender, RoutedEventArgs e)
+    {
+        if (sender is RadioButton { Tag: string id })
+        {
+            _modeId = id;
+            if (ModeStatus is not null)
+                ModeStatus.Text = "";
+        }
+    }
+
+    private List<TweakItem> SelectModeTweaks(TweakMode mode) =>
+        _tweaks.Where(t => mode.TweakIds.Contains(t.Tweak.Id)).ToList();
+
+    private async void ApplyMode_Click(object sender, RoutedEventArgs e)
+    {
+        var mode = TweakModes.Get(_modeId);
+        var selected = SelectModeTweaks(mode);
+
+        if (selected.Count == 0)
+        {
+            MessageBox.Show(this, "Для этого режима не найдено ни одного твика.", "BarsTune",
+                MessageBoxButton.OK, MessageBoxImage.Warning);
+            return;
+        }
+
+        var pending = selected.Where(t => !_tweakService.IsApplied(t.Tweak.Id)).ToList();
+        var alreadyApplied = selected.Count - pending.Count;
+
+        if (pending.Count == 0)
+        {
+            ModeStatus.Text = $"Режим «{mode.Name}» уже применён — повторять нечего";
+            MessageBox.Show(this,
+                $"Все твики режима «{mode.Name}» уже применены ({alreadyApplied}) — повторять нечего.\n\n" +
+                "Чтобы применить заново, сначала нажмите «Откатить».",
+                "BarsTune", MessageBoxButton.OK, MessageBoxImage.Information);
+            return;
+        }
+
+        var alreadyLine = alreadyApplied > 0
+            ? $"\nУже применено ранее: {alreadyApplied} — их пропущу."
+            : "";
+
+        var answer = MessageBox.Show(this,
+            $"Применить режим «{mode.Name}»?\n\n" +
+            $"{mode.Description}\n\n" +
+            $"Будет применено: {pending.Count} из {selected.Count}.{alreadyLine}\n\n" +
+            "Сначала будет создана быстрая резервная копия в Документах\n" +
+            "и точка восстановления Windows.",
+            "BarsTune", MessageBoxButton.YesNo, MessageBoxImage.Question);
+
+        if (answer != MessageBoxResult.Yes)
+            return;
+
+        ApplyModeButton.IsEnabled = false;
+        _tweaksBusy = true;
+        SetTweakButtonsEnabled(false);
+        ShowProgress();
+        TweakLog.Clear();
+        TweakLogPanel.Visibility = Visibility.Visible;
+        ModeStatus.Text = "Создаю резервную копию...";
+
+        try
+        {
+            var tweaks = pending.Select(t => t.Tweak).ToList();
+
+            var backupDir = await Task.Run(() => _backupService.CreateBackup(tweaks, mode.Name));
+            AppendLog(TweakLog, $"Резервная копия: {backupDir}");
+            RefreshBackups();
+
+            AppendLog(TweakLog, "Создаю точку восстановления Windows (до минуты)...");
+            ModeStatus.Text = "Создаю точку восстановления Windows...";
+
+            var restoreOk = await _repairService.CreateRestorePointAsync(
+                $"BarsTune — {mode.Name} — {DateTime.Now:yyyy-MM-dd HH:mm}",
+                message => AppendLog(TweakLog, message));
+
+            AppendLog(TweakLog, restoreOk
+                ? "Точка восстановления создана."
+                : "Точку восстановления создать не удалось — продолжаю с резервной копией.");
+
+            ModeStatus.Text = "Применяю твики...";
+            var result = await Task.Run(() => _tweakService.ApplyAsync(
+                tweaks,
+                message => AppendLog(TweakLog, message)));
+
+            _backupService.CopyJournalTo(backupDir);
+
+            foreach (var item in selected)
+            {
+                var done = _tweakService.IsApplied(item.Tweak.Id);
+                item.IsSelected = false;
+                item.Status = done ? "применено" : "не применено";
+            }
+
+            var skippedText = alreadyApplied > 0 ? $", уже было: {alreadyApplied}" : "";
+            ModeStatus.Text =
+                $"Режим «{mode.Name}»: {result.Applied} из {pending.Count}{skippedText} · копия в Документах\\BarsTune";
+            SetStatus($"Режим «{mode.Name}» применён: {result.Applied} из {pending.Count}{skippedText}");
+        }
+        catch (Exception ex)
+        {
+            AppendLog(TweakLog, ex.ToString());
+            ModeStatus.Text = "Ошибка применения";
+        }
+        finally
+        {
+            _tweaksBusy = false;
+            SetTweakButtonsEnabled(true);
+            HideProgress();
+        }
+    }
+
+    private async void ModeRevert_Click(object sender, RoutedEventArgs e)
+    {
+        var mode = TweakModes.Get(_modeId);
+        var selected = SelectModeTweaks(mode);
+
+        if (selected.Count == 0)
+            return;
+
+        var appliedCount = selected.Count(t => _tweakService.IsApplied(t.Tweak.Id));
+        if (appliedCount == 0)
+        {
+            ModeStatus.Text = $"Режим «{mode.Name}» не применялся — откатывать нечего";
+            MessageBox.Show(this,
+                $"Режим «{mode.Name}» не применялся — откатывать нечего.",
+                "BarsTune", MessageBoxButton.OK, MessageBoxImage.Information);
+            return;
+        }
+
+        var skipLine = appliedCount < selected.Count
+            ? $"\nНе применялось и будет пропущено: {selected.Count - appliedCount}."
+            : "";
+
+        var answer = MessageBox.Show(this,
+            $"Откатить режим «{mode.Name}» ({appliedCount} из {selected.Count} твиков)?{skipLine}\n\n" +
+            "Значения реестра и служб будут возвращены по журналу.",
+            "BarsTune", MessageBoxButton.YesNo, MessageBoxImage.Question);
+
+        if (answer != MessageBoxResult.Yes)
+            return;
+
+        TweakLog.Clear();
+        TweakLogPanel.Visibility = Visibility.Visible;
+        ModeStatus.Text = "Откат...";
+        _tweaksBusy = true;
+        SetTweakButtonsEnabled(false);
+        ShowProgress();
+        var wasApplied = selected
+            .Where(t => _tweakService.IsApplied(t.Tweak.Id))
+            .Select(t => t.Tweak.Id)
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+
+        try
+        {
+            var result = await Task.Run(() => _tweakService.RevertAsync(
+                selected.Select(t => t.Tweak),
+                message => AppendLog(TweakLog, message)));
+
+            foreach (var item in selected)
+            {
+                item.Status = !wasApplied.Contains(item.Tweak.Id)
+                    ? "не применялось"
+                    : _tweakService.IsApplied(item.Tweak.Id) ? "не откатилось" : "откат выполнен";
+            }
+
+            var skippedText = result.Skipped > 0 ? $", не применялось: {result.Skipped}" : "";
+            ModeStatus.Text = $"Откат режима «{mode.Name}»: {result.Reverted} из {selected.Count}{skippedText}";
+            SetStatus($"Откат режима «{mode.Name}»: {result.Reverted} из {selected.Count}{skippedText}");
+        }
+        catch (Exception ex)
+        {
+            AppendLog(TweakLog, ex.ToString());
+            ModeStatus.Text = "Ошибка отката";
+        }
+        finally
+        {
+            _tweaksBusy = false;
+            SetTweakButtonsEnabled(true);
+            HideProgress();
+        }
+    }
+
+    private static void AppendLog(TextBox box, string text)
+    {
+        box.Dispatcher.Invoke(() =>
+        {
+            box.AppendText(text + Environment.NewLine);
+            box.ScrollToEnd();
+        });
+    }
+
+    // ---------- Диагностика ----------
+
+    private async void Diagnose_Click(object sender, RoutedEventArgs e)
+    {
+        DiagnoseButton.IsEnabled = false;
+        DiagnoseLog.Clear();
+        DiagnoseLog.Text = "Проверка системы..." + Environment.NewLine;
+        DiagnoseLogPanel.Visibility = Visibility.Visible;
+        DiagnoseHint.Visibility = Visibility.Collapsed;
+        SetStatus("Диагностика выполняется...");
+
+        try
+        {
+            var report = await Task.Run(_diagnosticsService.BuildReport);
+            DiagnoseLog.Text = report;
+            SetStatus("Диагностика завершена");
+        }
+        catch (Exception ex)
+        {
+            DiagnoseLog.Text = ex.ToString();
+            SetStatus("Ошибка диагностики");
+        }
+        finally
+        {
+            DiagnoseButton.IsEnabled = true;
+            SaveReportButton.IsEnabled = !string.IsNullOrWhiteSpace(DiagnoseLog.Text);
+        }
+    }
+
+    private void SaveReport_Click(object sender, RoutedEventArgs e)
+    {
+        if (string.IsNullOrWhiteSpace(DiagnoseLog.Text))
+        {
+            MessageBox.Show(this, "Сначала выполните диагностику.", "BarsTune",
+                MessageBoxButton.OK, MessageBoxImage.Information);
+            return;
+        }
+
+        var dialog = new SaveFileDialog
+        {
+            Filter = "Текстовый файл (*.txt)|*.txt",
+            FileName = $"BarsTune-{DateTime.Now:yyyy-MM-dd-HHmm}.txt"
+        };
+
+        if (dialog.ShowDialog(this) != true)
+            return;
+
+        try
+        {
+            File.WriteAllText(dialog.FileName, DiagnoseLog.Text);
+            SetStatus("Отчёт сохранён: " + dialog.FileName);
+        }
+        catch (Exception ex)
+        {
+            MessageBox.Show(this, ex.Message, "BarsTune", MessageBoxButton.OK, MessageBoxImage.Error);
+        }
+    }
+
+    // ---------- Облегчение ----------
+
+    private void SelectAllTweaks_Click(object sender, RoutedEventArgs e)
+    {
+        foreach (var item in _tweaks)
+            item.IsSelected = true;
+    }
+
+    private void ClearTweaks_Click(object sender, RoutedEventArgs e)
+    {
+        foreach (var item in _tweaks)
+            item.IsSelected = false;
+    }
+
+    private async void ApplyTweaks_Click(object sender, RoutedEventArgs e)
+    {
+        var checkedItems = _tweaks.Where(t => t.IsSelected).ToList();
+        if (checkedItems.Count == 0)
+        {
+            MessageBox.Show(this, "Отметьте хотя бы один твик.", "BarsTune",
+                MessageBoxButton.OK, MessageBoxImage.Information);
+            return;
+        }
+
+        var selected = checkedItems.Where(t => !_tweakService.IsApplied(t.Tweak.Id)).ToList();
+        var alreadyApplied = checkedItems.Count - selected.Count;
+
+        if (selected.Count == 0)
+        {
+            foreach (var item in checkedItems)
+                item.Status = "уже применено";
+
+            TweakStatus.Text = $"Все выбранные твики уже применены ({alreadyApplied})";
+            MessageBox.Show(this,
+                (alreadyApplied == 1
+                    ? "Выбранный твик уже применён — повторять нечего."
+                    : $"Все выбранные твики ({alreadyApplied}) уже применены — повторять нечего.") +
+                "\n\nЧтобы применить заново, сначала откатите их.",
+                "BarsTune", MessageBoxButton.OK, MessageBoxImage.Information);
+            return;
+        }
+
+        var alreadyLine = alreadyApplied > 0
+            ? $"\nУже применено: {alreadyApplied} — их пропущу."
+            : "";
+
+        var answer = MessageBox.Show(this,
+            $"Применить выбранные твики ({selected.Count})?{alreadyLine}\n\n" +
+            "Перед изменениями будет создана быстрая резервная копия в Документах.",
+            "BarsTune", MessageBoxButton.YesNo, MessageBoxImage.Question);
+
+        if (answer != MessageBoxResult.Yes)
+            return;
+
+        ApplyTweaksButton.IsEnabled = false;
+        _tweaksBusy = true;
+        SetTweakButtonsEnabled(false);
+        ShowProgress();
+        TweakLog.Clear();
+        TweakLogPanel.Visibility = Visibility.Visible;
+        TweakStatus.Text = "Резервная копия...";
+        foreach (var item in selected)
+            item.Status = "в очереди";
+        foreach (var item in checkedItems.Except(selected))
+            item.Status = "уже применено";
+
+        try
+        {
+            var tweaks = selected.Select(t => t.Tweak).ToList();
+            var backupDir = await Task.Run(() => _backupService.CreateBackup(tweaks, "Выбранные твики"));
+            AppendLog(TweakLog, $"Резервная копия: {backupDir}");
+            RefreshBackups();
+
+            TweakStatus.Text = "Выполняется...";
+            var result = await Task.Run(() => _tweakService.ApplyAsync(
+                tweaks,
+                message => AppendLog(TweakLog, message)));
+
+            _backupService.CopyJournalTo(backupDir);
+
+            foreach (var item in checkedItems)
+            {
+                var done = _tweakService.IsApplied(item.Tweak.Id);
+                item.Status = done ? "применено" : "не применено";
+                if (done)
+                    item.IsSelected = false;
+            }
+
+            var skippedText = alreadyApplied > 0 ? $", уже было: {alreadyApplied}" : "";
+            TweakStatus.Text = $"Применено: {result.Applied} из {selected.Count}{skippedText}";
+            SetStatus($"Твики применены: {result.Applied} из {selected.Count}{skippedText}");
+        }
+        catch (Exception ex)
+        {
+            AppendLog(TweakLog, ex.ToString());
+            TweakStatus.Text = "Ошибка";
+        }
+        finally
+        {
+            _tweaksBusy = false;
+            SetTweakButtonsEnabled(true);
+            HideProgress();
+        }
+    }
+
+    private async void RevertTweaks_Click(object sender, RoutedEventArgs e)
+    {
+        var checkedItems = _tweaks.Where(t => t.IsSelected).ToList();
+        if (checkedItems.Count == 0)
+        {
+            MessageBox.Show(this, "Отметьте твики, которые нужно откатить.", "BarsTune",
+                MessageBoxButton.OK, MessageBoxImage.Information);
+            return;
+        }
+
+        var selected = checkedItems.Where(t => _tweakService.IsApplied(t.Tweak.Id)).ToList();
+        var neverApplied = checkedItems.Count - selected.Count;
+
+        if (selected.Count == 0)
+        {
+            foreach (var item in checkedItems)
+                item.Status = "не применялось";
+
+            TweakStatus.Text = "Нечего откатывать";
+            MessageBox.Show(this,
+                "Выбранные твики не применялись — откатывать нечего.",
+                "BarsTune", MessageBoxButton.OK, MessageBoxImage.Information);
+            return;
+        }
+
+        var skipLine = neverApplied > 0
+            ? $"\nНе применялось и будет пропущено: {neverApplied}."
+            : "";
+
+        var answer = MessageBox.Show(this,
+            $"Откатить выбранные твики ({selected.Count} из {checkedItems.Count})?{skipLine}",
+            "BarsTune", MessageBoxButton.YesNo, MessageBoxImage.Question);
+
+        if (answer != MessageBoxResult.Yes)
+            return;
+
+        TweakLog.Clear();
+        TweakLogPanel.Visibility = Visibility.Visible;
+        TweakStatus.Text = "Откат...";
+        _tweaksBusy = true;
+        SetTweakButtonsEnabled(false);
+        ShowProgress();
+        var wasApplied = selected
+            .Select(t => t.Tweak.Id)
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+
+        try
+        {
+            var result = await Task.Run(() => _tweakService.RevertAsync(
+                selected.Select(t => t.Tweak),
+                message => AppendLog(TweakLog, message)));
+
+            foreach (var item in checkedItems)
+            {
+                item.Status = !wasApplied.Contains(item.Tweak.Id)
+                    ? "не применялось"
+                    : _tweakService.IsApplied(item.Tweak.Id) ? "не откатилось" : "откат выполнен";
+            }
+
+            var skippedText = neverApplied > 0 ? $", не применялось: {neverApplied}" : "";
+            TweakStatus.Text = $"Откачено: {result.Reverted} из {selected.Count}{skippedText}";
+            SetStatus($"Откат выполнен: {result.Reverted} из {selected.Count}{skippedText}");
+        }
+        catch (Exception ex)
+        {
+            AppendLog(TweakLog, ex.ToString());
+            TweakStatus.Text = "Ошибка отката";
+        }
+        finally
+        {
+            _tweaksBusy = false;
+            SetTweakButtonsEnabled(true);
+            HideProgress();
+        }
+    }
+
+    private async void RevertAllTweaks_Click(object sender, RoutedEventArgs e)
+    {
+        if (_tweaksBusy)
+            return;
+
+        var applied = _tweaks.Where(t => _tweakService.IsApplied(t.Tweak.Id)).ToList();
+        if (applied.Count == 0)
+        {
+            TweakStatus.Text = "Применённых твиков нет";
+            MessageBox.Show(this, "Применённых твиков нет — откатывать нечего.", "BarsTune",
+                MessageBoxButton.OK, MessageBoxImage.Information);
+            return;
+        }
+
+        var answer = MessageBox.Show(this,
+            $"Откатить все применённые твики ({applied.Count})?\n\n" +
+            "Значения реестра и служб будут возвращены по журналу.",
+            "BarsTune", MessageBoxButton.YesNo, MessageBoxImage.Question);
+
+        if (answer != MessageBoxResult.Yes)
+            return;
+
+        TweakLog.Clear();
+        TweakLogPanel.Visibility = Visibility.Visible;
+        TweakStatus.Text = "Откат всех твиков...";
+        _tweaksBusy = true;
+        SetTweakButtonsEnabled(false);
+        ShowProgress();
+
+        try
+        {
+            var result = await Task.Run(() => _tweakService.RevertAsync(
+                applied.Select(t => t.Tweak),
+                message => AppendLog(TweakLog, message)));
+
+            foreach (var item in applied)
+            {
+                item.Status = _tweakService.IsApplied(item.Tweak.Id) ? "не откатилось" : "откат выполнен";
+                item.IsSelected = false;
+            }
+
+            TweakStatus.Text = $"Откачено: {result.Reverted} из {applied.Count}";
+            SetStatus($"Откат всех твиков: {result.Reverted} из {applied.Count}");
+        }
+        catch (Exception ex)
+        {
+            AppendLog(TweakLog, ex.ToString());
+            TweakStatus.Text = "Ошибка отката";
+            SetStatus("Ошибка отката");
+        }
+        finally
+        {
+            _tweaksBusy = false;
+            SetTweakButtonsEnabled(true);
+            HideProgress();
+        }
+    }
+
+    // ---------- Резервные копии ----------
+
+    private void RefreshBackups_Click(object sender, RoutedEventArgs e) => RefreshBackups();
+
+    private void RefreshBackups()
+    {
+        var selectedDirectory = (BackupsList.SelectedItem as BackupInfo)?.Directory;
+
+        _backups.Clear();
+        foreach (var backup in _backupService.ListBackups())
+            _backups.Add(backup);
+
+        var empty = _backups.Count == 0;
+        BackupEmptyText.Visibility = empty ? Visibility.Visible : Visibility.Collapsed;
+        BackupsList.Visibility = empty ? Visibility.Collapsed : Visibility.Visible;
+
+        if (selectedDirectory is not null)
+            BackupsList.SelectedItem = _backups.FirstOrDefault(b => b.Directory == selectedDirectory);
+
+        UpdateBackupButtons();
+    }
+
+    private void BackupsList_SelectionChanged(object sender, SelectionChangedEventArgs e)
+        => UpdateBackupButtons();
+
+    private void UpdateBackupButtons()
+    {
+        var hasSelection = BackupsList.SelectedItem is BackupInfo;
+        OpenBackupButton.IsEnabled = hasSelection;
+        RestoreBackupButton.IsEnabled = hasSelection;
+    }
+
+    private void OpenBackup_Click(object sender, RoutedEventArgs e)
+    {
+        if (BackupsList.SelectedItem is not BackupInfo backup)
+            return;
+
+        Process.Start(new ProcessStartInfo("explorer.exe", backup.Directory) { UseShellExecute = true });
+    }
+
+    private async void RestoreBackup_Click(object sender, RoutedEventArgs e)
+    {
+        if (BackupsList.SelectedItem is not BackupInfo backup)
+            return;
+
+        await RunRepairAsync(
+            $"Восстановить реестр из копии от {backup.Created:dd.MM.yyyy HH:mm}?\n\n" +
+            $"Файлов .reg: {backup.RegistryFiles}. Текущие значения затронутых ключей будут заменены прежними.",
+            async (log, ct) =>
+            {
+                var (ok, failed) = await _backupService.RestoreRegistryAsync(backup.Directory, log, ct);
+                return failed == 0 && ok > 0;
+            });
+    }
+
+    // ---------- Очистка ----------
+
+    private async void AnalyzeCleanup_Click(object sender, RoutedEventArgs e)
+        => await AnalyzeCleanupAsync(quiet: false);
+
+    private async Task AutoAnalyzeCleanupAsync()
+    {
+        if (DateTime.Now - _lastCleanupAnalysis < TimeSpan.FromSeconds(60))
+            return;
+
+        await AnalyzeCleanupAsync(quiet: true);
+    }
+
+    private async Task AnalyzeCleanupAsync(bool quiet)
+    {
+        if (_cleanupBusy || _repairBusy)
+            return;
+
+        _cleanupBusy = true;
+        AnalyzeButton.IsEnabled = false;
+        CleanButton.IsEnabled = false;
+        ShowProgress();
+        if (!quiet)
+            RepairLog.Clear();
+        SetStatus("Анализ занятого места...");
+
+        try
+        {
+            foreach (var area in _cleanupAreas)
+            {
+                area.Status = "анализ...";
+                area.Size = await Task.Run(() => _cleanupService.Measure(area.Id));
+                area.Status = "";
+            }
+
+            var total = _cleanupAreas.Sum(a => a.Size);
+            if (!quiet)
+                AppendLog(RepairLog, $"Найдено: {CleanupArea.FormatSize(total)}");
+            SetStatus(quiet ? "Готово" : "Анализ завершён");
+        }
+        catch (Exception ex)
+        {
+            if (!quiet)
+                AppendLog(RepairLog, ex.Message);
+            SetStatus("Ошибка анализа");
+        }
+        finally
+        {
+            _cleanupBusy = false;
+            AnalyzeButton.IsEnabled = true;
+            CleanButton.IsEnabled = true;
+            _lastCleanupAnalysis = DateTime.Now;
+            HideProgress();
+        }
+    }
+
+    private async void Clean_Click(object sender, RoutedEventArgs e)
+    {
+        var selected = _cleanupAreas.Where(a => a.IsSelected).ToList();
+        if (selected.Count == 0)
+        {
+            MessageBox.Show(this, "Отметьте области для очистки.", "BarsTune",
+                MessageBoxButton.OK, MessageBoxImage.Information);
+            return;
+        }
+
+        var answer = MessageBox.Show(this,
+            $"Очистить выбранные области ({selected.Count})?\n\n" +
+            "Файлы удаляются безвозвратно.",
+            "BarsTune", MessageBoxButton.YesNo, MessageBoxImage.Warning);
+
+        if (answer != MessageBoxResult.Yes)
+            return;
+
+        _cleanupBusy = true;
+        AnalyzeButton.IsEnabled = false;
+        CleanButton.IsEnabled = false;
+        ShowProgress();
+        long total = 0;
+        SetStatus("Очистка...");
+
+        try
+        {
+            foreach (var area in selected)
+            {
+                area.Status = "очистка...";
+                var result = await Task.Run(() => _cleanupService.Clean(
+                    area.Id,
+                    message => AppendLog(RepairLog, message)));
+
+                total += result.Bytes;
+                area.Size = 0;
+                area.Status = result.Errors.Count > 0
+                    ? "частично, часть файлов занята"
+                    : result.Message ?? $"освобождено {CleanupArea.FormatSize(result.Bytes)}";
+
+                foreach (var error in result.Errors)
+                    AppendLog(RepairLog, "  " + error);
+            }
+
+            SetStatus($"Очистка завершена: {CleanupArea.FormatSize(total)}");
+        }
+        catch (Exception ex)
+        {
+            AppendLog(RepairLog, ex.Message);
+            SetStatus("Ошибка очистки");
+        }
+        finally
+        {
+            _cleanupBusy = false;
+            AnalyzeButton.IsEnabled = true;
+            CleanButton.IsEnabled = true;
+            HideProgress();
+        }
+    }
+
+    // ---------- Программы ----------
+
+    private async void RefreshPrograms_Click(object sender, RoutedEventArgs e)
+        => await RefreshInstalledProgramsAsync();
+
+    /// <summary>Проверяет через winget, какие программы уже установлены,
+    /// чтобы их нельзя было поставить повторно.</summary>
+    private async Task RefreshInstalledProgramsAsync()
+    {
+        if (_programsCheckBusy || _programsBusy)
+            return;
+
+        _programsCheckBusy = true;
+        try
+        {
+            if (!await _programService.IsWingetAvailableAsync())
+                return;
+
+            if (ProgramStatus is not null)
+                ProgramStatus.Text = "Проверяю установленные программы...";
+
+            var installed = await _programService.GetInstalledIdsAsync();
+
+            // Пока шла проверка, могла начаться установка — не перетираем её состояние.
+            if (_programsBusy)
+                return;
+
+            foreach (var item in _programs)
+            {
+                var isInstalled = installed.Contains(item.WingetId);
+                item.IsInstalled = isInstalled;
+
+                if (isInstalled)
+                {
+                    item.IsSelected = false;
+                    item.Status = "уже установлено";
+                }
+                else if (item.Status == "уже установлено")
+                {
+                    item.Status = "";
+                }
+            }
+        }
+        finally
+        {
+            _programsCheckBusy = false;
+            if (ProgramStatus is not null && !_programsBusy)
+                ProgramStatus.Text = "";
+        }
+    }
+
+    private void SelectAllPrograms_Click(object sender, RoutedEventArgs e)
+    {
+        foreach (var item in _programs.Where(p => p.CanSelect))
+            item.IsSelected = true;
+    }
+
+    private void ClearPrograms_Click(object sender, RoutedEventArgs e)
+    {
+        foreach (var item in _programs)
+            item.IsSelected = false;
+    }
+
+    private async void InstallPrograms_Click(object sender, RoutedEventArgs e)
+    {
+        if (_programsCheckBusy)
+        {
+            MessageBox.Show(this, "Сначала дождитесь окончания проверки установленных программ.", "BarsTune",
+                MessageBoxButton.OK, MessageBoxImage.Information);
+            return;
+        }
+
+        var selected = _programs.Where(p => p.IsSelected && p.CanSelect).ToList();
+        if (selected.Count == 0)
+        {
+            var allInstalled = _programs.Any(p => p.IsSelected && p.IsInstalled);
+            MessageBox.Show(this,
+                allInstalled
+                    ? "Выбранные программы уже установлены."
+                    : "Отметьте программы для установки.",
+                "BarsTune", MessageBoxButton.OK, MessageBoxImage.Information);
+            return;
+        }
+
+        var answer = MessageBox.Show(this,
+            $"Установить выбранные программы ({selected.Count})?",
+            "BarsTune", MessageBoxButton.YesNo, MessageBoxImage.Question);
+
+        if (answer != MessageBoxResult.Yes)
+            return;
+
+        InstallProgramsButton.IsEnabled = false;
+        _programsBusy = true;
+        ProgramLog.Clear();
+        ProgramLogPanel.Visibility = Visibility.Visible;
+        ShowProgress();
+
+        try
+        {
+            if (!await _programService.IsWingetAvailableAsync())
+            {
+                AppendLog(ProgramLog, "winget не найден. Установите «App Installer» из Microsoft Store.");
+                ProgramStatus.Text = "winget не найден";
+                return;
+            }
+
+            foreach (var item in selected)
+            {
+                item.Status = "установка...";
+                ProgramStatus.Text = item.Name;
+                AppendLog(ProgramLog, $"=== {item.Name} ({item.WingetId}) ===");
+
+                var ok = await _programService.InstallAsync(
+                    item.WingetId,
+                    message => AppendLog(ProgramLog, message));
+
+                item.IsInstalled = ok;
+                item.IsSelected = false;
+                item.Status = ok ? "установлено" : "не удалось";
+            }
+
+            ProgramStatus.Text = "Готово";
+            SetStatus("Установка программ завершена");
+        }
+        catch (Exception ex)
+        {
+            AppendLog(ProgramLog, ex.ToString());
+            ProgramStatus.Text = "Ошибка";
+        }
+        finally
+        {
+            _programsBusy = false;
+            InstallProgramsButton.IsEnabled = true;
+            HideProgress();
+        }
+    }
+
+    // ---------- Восстановление ----------
+
+    private async Task RunRepairAsync(string question, Func<Action<string>, CancellationToken, Task<bool>> action)
+    {
+        if (_repairBusy)
+        {
+            SetStatus("Другая операция восстановления уже выполняется");
+            return;
+        }
+
+        var answer = MessageBox.Show(this, question, "BarsTune",
+            MessageBoxButton.YesNo, MessageBoxImage.Question);
+
+        if (answer != MessageBoxResult.Yes)
+            return;
+
+        _repairBusy = true;
+        _repairCts = new CancellationTokenSource();
+        RepairLog.Clear();
+        RepairProgress.Visibility = Visibility.Visible;
+        StopRepairButton.Visibility = Visibility.Visible;
+        StopRepairButton.IsEnabled = true;
+        ShowProgress();
+        SetStatus("Выполняется...");
+
+        try
+        {
+            var ok = await action(message => AppendLog(RepairLog, message), _repairCts.Token);
+            SetStatus(_repairCts.IsCancellationRequested
+                ? "Отменено"
+                : ok ? "Готово" : "Завершено с ошибкой");
+        }
+        catch (OperationCanceledException)
+        {
+            SetStatus("Отменено");
+        }
+        catch (Exception ex)
+        {
+            AppendLog(RepairLog, ex.ToString());
+            SetStatus("Ошибка");
+        }
+        finally
+        {
+            _repairBusy = false;
+            RepairProgress.Visibility = Visibility.Collapsed;
+            StopRepairButton.Visibility = Visibility.Collapsed;
+            _repairCts.Dispose();
+            _repairCts = null;
+            HideProgress();
+        }
+    }
+
+    private void StopRepair_Click(object sender, RoutedEventArgs e)
+    {
+        if (_repairCts is null)
+            return;
+
+        StopRepairButton.IsEnabled = false;
+        SetStatus("Останавливаю...");
+        _repairCts.Cancel();
+    }
+
+    private async void FlushDns_Click(object sender, RoutedEventArgs e)
+        => await RunRepairAsync("Сбросить кэш DNS?",
+            (log, ct) => _repairService.FlushDnsAsync(log, ct));
+
+    private async void ResetWinsock_Click(object sender, RoutedEventArgs e)
+        => await RunRepairAsync("Сбросить каталог Winsock?\n\nПосле этого потребуется перезагрузка.",
+            (log, ct) => _repairService.ResetWinsockAsync(log, ct));
+
+    private async void ResetTcpIp_Click(object sender, RoutedEventArgs e)
+        => await RunRepairAsync("Сбросить стек TCP/IP?\n\nПосле этого потребуется перезагрузка.",
+            (log, ct) => _repairService.ResetTcpIpAsync(log, ct));
+
+    private async void ResetProxy_Click(object sender, RoutedEventArgs e)
+        => await RunRepairAsync("Сбросить системный прокси?",
+            (log, ct) => _repairService.ResetProxyAsync(log, ct));
+
+    private async void Sfc_Click(object sender, RoutedEventArgs e)
+        => await RunRepairAsync("Запустить проверку системных файлов (SFC)?\n\nЭто может занять 10–30 минут.",
+            (log, ct) => _repairService.SfcAsync(log, ct));
+
+    private async void Dism_Click(object sender, RoutedEventArgs e)
+        => await RunRepairAsync("Запустить восстановление образа Windows (DISM)?\n\nЭто может занять 15–40 минут.",
+            (log, ct) => _repairService.DismAsync(log, ct));
+
+    private async void RestorePoint_Click(object sender, RoutedEventArgs e)
+        => await RunRepairAsync("Создать точку восстановления?\n\nЗащита системы должна быть включена.",
+            (log, ct) => _repairService.RestorePointAsync(log, ct));
+
+    // ---------- Помощь ----------
+
+    private void OpenLogs_Click(object sender, RoutedEventArgs e)
+    {
+        var dir = Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+            "BarsTune");
+        Directory.CreateDirectory(dir);
+        Process.Start(new ProcessStartInfo("explorer.exe", dir) { UseShellExecute = true });
+    }
+
+    private void OpenWinUtil_Click(object sender, RoutedEventArgs e)
+        => Process.Start(new ProcessStartInfo("https://github.com/ChrisTitusTech/winutil")
+        {
+            UseShellExecute = true
+        });
+
+    private void OpenAppFolder_Click(object sender, RoutedEventArgs e)
+        => Process.Start(new ProcessStartInfo("explorer.exe", AppContext.BaseDirectory)
+        {
+            UseShellExecute = true
+        });
+}

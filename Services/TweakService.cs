@@ -1,0 +1,690 @@
+using System.Diagnostics;
+using System.Globalization;
+using System.IO;
+using System.Text.Json;
+using System.Text.RegularExpressions;
+using Microsoft.Win32;
+using BarsTune.Models;
+
+namespace BarsTune.Services;
+
+public sealed record ApplyResult(int Applied, int Skipped);
+
+public sealed record RevertResult(int Reverted, int Skipped);
+
+public sealed class TweakService
+{
+    private const string JournalFileName = "journal.json";
+    private const string AppliedFileName = "applied.json";
+    private readonly string _journalPath;
+    private readonly string _appliedPath;
+    private readonly SemaphoreSlim _gate = new(1, 1);
+    private List<JournalEntry> _journal;
+    private HashSet<string> _applied;
+
+    public TweakService()
+    {
+        var dir = Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+            "BarsTune");
+        Directory.CreateDirectory(dir);
+        _journalPath = Path.Combine(dir, JournalFileName);
+        _appliedPath = Path.Combine(dir, AppliedFileName);
+        _journal = LoadJournal();
+        _applied = LoadApplied();
+        SeedAppliedFromJournal();
+    }
+
+    public string JournalPath => _journalPath;
+
+    /// <summary>Твик уже применён и не требует повторного прогона.</summary>
+    public bool IsApplied(string tweakId) => _applied.Contains(tweakId);
+
+    public IReadOnlyList<Tweak> LoadCatalog()
+    {
+        var assembly = typeof(TweakService).Assembly;
+        using var stream = assembly.GetManifestResourceStream("BarsTune.Data.tweaks.json")
+            ?? throw new InvalidOperationException("Не найден встроенный каталог твиков.");
+        var catalog = JsonSerializer.Deserialize<Catalog>(stream, new JsonSerializerOptions
+        {
+            PropertyNameCaseInsensitive = true
+        });
+        return catalog?.Tweaks ?? new List<Tweak>();
+    }
+
+    public async Task<ApplyResult> ApplyAsync(IEnumerable<Tweak> tweaks, Action<string> log)
+    {
+        await _gate.WaitAsync();
+        try
+        {
+            var applied = 0;
+            var skipped = 0;
+            foreach (var tweak in tweaks)
+            {
+                log($"→ {tweak.Name}");
+
+                if (_applied.Contains(tweak.Id))
+                {
+                    skipped++;
+                    log("   уже применено — пропущено");
+                    continue;
+                }
+
+                var allOk = true;
+                foreach (var action in tweak.Apply)
+                {
+                    try
+                    {
+                        await ExecuteAsync(action, tweak.Id, log, isRevert: false);
+                    }
+                    catch (Exception ex)
+                    {
+                        allOk = false;
+                        log($"   ошибка: {ex.Message}");
+                    }
+                }
+
+                if (allOk)
+                {
+                    applied++;
+                    _applied.Add(tweak.Id);
+                    SaveApplied();
+                    log("   применено");
+                }
+            }
+
+            SaveJournal();
+            SaveApplied();
+            return new ApplyResult(applied, skipped);
+        }
+        finally
+        {
+            _gate.Release();
+        }
+    }
+
+    public async Task<RevertResult> RevertAsync(IEnumerable<Tweak> tweaks, Action<string> log)
+    {
+        await _gate.WaitAsync();
+        try
+        {
+            var reverted = 0;
+            var skipped = 0;
+            foreach (var tweak in tweaks)
+            {
+                log($"← {tweak.Name}");
+                var entries = _journal
+                    .Where(e => e.TweakId == tweak.Id)
+                    .Reverse()
+                    .ToList();
+
+                // Откат никогда не применявшегося твика менял бы настройки
+                // на «значения по умолчанию» без ведома пользователя.
+                if (entries.Count == 0 && !_applied.Contains(tweak.Id))
+                {
+                    skipped++;
+                    log("   не применялся — пропущено");
+                    continue;
+                }
+
+                var allOk = true;
+                var restored = new List<JournalEntry>();
+                if (entries.Count > 0)
+                {
+                    foreach (var entry in entries)
+                    {
+                        try
+                        {
+                            RestoreEntry(entry);
+                            restored.Add(entry);
+                        }
+                        catch (Exception ex)
+                        {
+                            allOk = false;
+                            log($"   ошибка отката: {ex.Message}");
+                        }
+                    }
+
+                    // Удаляем только успешно восстановленные записи, чтобы
+                    // неудачный откат можно было повторить.
+                    _journal.RemoveAll(restored.Contains);
+                    SaveJournal();
+                }
+                else
+                {
+                    foreach (var action in tweak.Revert)
+                    {
+                        try
+                        {
+                            await ExecuteAsync(action, tweak.Id, log, isRevert: true);
+                        }
+                        catch (Exception ex)
+                        {
+                            allOk = false;
+                            log($"   ошибка отката: {ex.Message}");
+                        }
+                    }
+                }
+
+                if (allOk)
+                {
+                    reverted++;
+                    _applied.Remove(tweak.Id);
+                    SaveApplied();
+                    log("   откат выполнен");
+                }
+            }
+
+            SaveJournal();
+            SaveApplied();
+            return new RevertResult(reverted, skipped);
+        }
+        finally
+        {
+            _gate.Release();
+        }
+    }
+
+    private async Task ExecuteAsync(TweakAction action, string tweakId, Action<string> log, bool isRevert)
+    {
+        switch (action.Type.ToLowerInvariant())
+        {
+            case "registry":
+                ApplyRegistry(action, tweakId, isRevert);
+                break;
+
+            case "service":
+                ApplyService(action, tweakId, isRevert, log);
+                break;
+
+            case "command":
+                await RunCommandAsync(action.Command ?? "", log);
+                break;
+
+            case "powerplan":
+                ApplyPowerPlan(action, tweakId, isRevert, log);
+                break;
+
+            default:
+                throw new InvalidOperationException($"Неизвестный тип действия: {action.Type}");
+        }
+    }
+
+    private void ApplyRegistry(TweakAction action, string tweakId, bool isRevert)
+    {
+        if (string.IsNullOrWhiteSpace(action.Path))
+            throw new InvalidOperationException("Не указан путь реестра.");
+
+        var (root, subKey) = SplitRegistryPath(action.Path);
+        var valueName = action.Name ?? "";
+
+        using var baseKey = RegistryKey.OpenBaseKey(root, RegistryView.Registry64);
+
+        if (action.Delete)
+        {
+            using var key = baseKey.OpenSubKey(subKey, writable: true);
+            key?.DeleteValue(valueName, throwOnMissingValue: false);
+            return;
+        }
+
+        using var target = baseKey.CreateSubKey(subKey, writable: true)
+            ?? throw new InvalidOperationException($"Не удалось открыть ключ {action.Path}");
+
+        if (!isRevert)
+        {
+            var names = target.GetValueNames();
+            var existed = names.Any(n => string.Equals(n, valueName, StringComparison.OrdinalIgnoreCase));
+            object? oldValue = null;
+            string? oldKind = null;
+
+            if (existed)
+            {
+                oldValue = target.GetValue(valueName, null, RegistryValueOptions.DoNotExpandEnvironmentNames);
+                oldKind = target.GetValueKind(valueName).ToString();
+            }
+
+            if (!HasJournalEntry(tweakId, "registry", action.Path, valueName, null))
+            {
+                _journal.Add(new JournalEntry
+                {
+                    TweakId = tweakId,
+                    Type = "registry",
+                    Path = action.Path,
+                    Name = valueName,
+                    Existed = existed,
+                    Kind = oldKind,
+                    OldValue = ToInvariant(oldValue),
+                    At = DateTime.Now
+                });
+                SaveJournal();
+            }
+        }
+
+        var kind = ParseKind(action.Kind);
+        var value = ParseValue(action.Kind, action.Value);
+        target.SetValue(valueName, value, kind);
+    }
+
+    private void ApplyService(TweakAction action, string tweakId, bool isRevert, Action<string> log)
+    {
+        var service = action.Service;
+        if (string.IsNullOrWhiteSpace(service))
+            throw new InvalidOperationException("Не указано имя службы.");
+
+        using var baseKey = RegistryKey.OpenBaseKey(RegistryHive.LocalMachine, RegistryView.Registry64);
+        using var key = baseKey.OpenSubKey($@"SYSTEM\CurrentControlSet\Services\{service}", writable: true)
+            ?? throw new InvalidOperationException($"Служба «{service}» не найдена.");
+
+        var oldStart = key.GetValue("Start") is int value ? value : (int?)null;
+
+        if (!isRevert)
+        {
+            if (!HasJournalEntry(tweakId, "service", null, null, service))
+            {
+                _journal.Add(new JournalEntry
+                {
+                    TweakId = tweakId,
+                    Type = "service",
+                    Service = service,
+                    OldStart = oldStart,
+                    At = DateTime.Now
+                });
+                SaveJournal();
+            }
+
+            RunProcess("sc.exe", $"stop \"{service}\"", log, ignoreErrors: true);
+            key.SetValue("Start", StartToValue(action.Start), RegistryValueKind.DWord);
+        }
+        else
+        {
+            var target = oldStart ?? StartToValue(action.Start);
+            key.SetValue("Start", target, RegistryValueKind.DWord);
+            if (target <= 3)
+                RunProcess("sc.exe", $"start \"{service}\"", log, ignoreErrors: true);
+        }
+    }
+
+    private void ApplyPowerPlan(TweakAction action, string tweakId, bool isRevert, Action<string> log)
+    {
+        if (!isRevert && !HasJournalEntry(tweakId, "powerplan", null, null, null))
+        {
+            _journal.Add(new JournalEntry
+            {
+                TweakId = tweakId,
+                Type = "powerplan",
+                OldPlan = GetActivePlanGuid(),
+                At = DateTime.Now
+            });
+            SaveJournal();
+        }
+
+        var target = string.Equals(action.Value, "ultimate", StringComparison.OrdinalIgnoreCase)
+            ? EnsureUltimatePlan(log)
+            : action.Value ?? "";
+
+        if (string.IsNullOrWhiteSpace(target))
+            throw new InvalidOperationException("Не удалось определить схему питания.");
+
+        var (code, output) = RunCapture("powercfg.exe", $"/setactive {target}");
+        if (code != 0)
+            throw new InvalidOperationException($"powercfg не применил схему {target}: {output.Trim()}");
+
+        log($"   схема питания: {target}");
+    }
+
+    private static readonly Regex PlanGuidRegex = new(
+        "[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}",
+        RegexOptions.Compiled);
+
+    private static string EnsureUltimatePlan(Action<string> log)
+    {
+        const string ultimate = "e9a42b02-d5df-448d-aa00-03f14749eb61";
+        const string high = "8c5e7fda-e8bf-4a96-9a85-a6e23a8c635c";
+
+        var (_, list) = RunCapture("powercfg.exe", "/list");
+
+        foreach (var line in list.Split('\n'))
+        {
+            var match = PlanGuidRegex.Match(line);
+            if (!match.Success)
+                continue;
+
+            var name = line.ToLowerInvariant();
+            if (name.Contains("ultimate performance") ||
+                (name.Contains("максимальн") && name.Contains("производительн")))
+                return match.Value;
+        }
+
+        if (list.Contains(ultimate, StringComparison.OrdinalIgnoreCase))
+            return ultimate;
+
+        var (code, output) = RunCapture("powercfg.exe", $"-duplicatescheme {ultimate}");
+        if (code == 0)
+        {
+            var match = PlanGuidRegex.Match(output);
+            if (match.Success)
+            {
+                log("   создана схема «Максимальная производительность»");
+                return match.Value;
+            }
+        }
+
+        log("   схема Ultimate Performance недоступна — включаю «Высокая производительность»");
+        return high;
+    }
+
+    private static string GetActivePlanGuid()
+    {
+        var (_, output) = RunCapture("powercfg.exe", "/getactivescheme");
+        var match = PlanGuidRegex.Match(output);
+        return match.Success ? match.Value : "";
+    }
+
+    private static (int Code, string Output) RunCapture(string fileName, string arguments)
+    {
+        try
+        {
+            var psi = new ProcessStartInfo(fileName, arguments)
+            {
+                UseShellExecute = false,
+                CreateNoWindow = true,
+                WindowStyle = ProcessWindowStyle.Hidden,
+                RedirectStandardOutput = true,
+                RedirectStandardError = true
+            };
+
+            try
+            {
+                var oem = System.Text.Encoding.GetEncoding(CultureInfo.CurrentCulture.TextInfo.OEMCodePage);
+                psi.StandardOutputEncoding = oem;
+                psi.StandardErrorEncoding = oem;
+            }
+            catch
+            {
+                // если кодировка недоступна, остаётся кодировка по умолчанию
+            }
+
+            using var process = Process.Start(psi);
+            if (process is null)
+                return (-1, "");
+
+            var output = process.StandardOutput.ReadToEnd() + process.StandardError.ReadToEnd();
+            process.WaitForExit(15000);
+            return (process.HasExited ? process.ExitCode : -1, output);
+        }
+        catch (Exception ex)
+        {
+            return (-1, ex.Message);
+        }
+    }
+
+    private void RestoreEntry(JournalEntry entry)
+    {
+        switch (entry.Type)
+        {
+            case "registry":
+            {
+                var (root, subKey) = SplitRegistryPath(entry.Path);
+                using var baseKey = RegistryKey.OpenBaseKey(root, RegistryView.Registry64);
+                using var key = baseKey.CreateSubKey(subKey, writable: true)
+                    ?? throw new InvalidOperationException($"Не удалось открыть ключ {entry.Path}");
+
+                if (entry.Existed)
+                {
+                    var kind = ParseKind(entry.Kind);
+                    key.SetValue(entry.Name, ParseValue(entry.Kind, entry.OldValue), kind);
+                }
+                else
+                {
+                    key.DeleteValue(entry.Name, throwOnMissingValue: false);
+                }
+                break;
+            }
+
+            case "service":
+            {
+                if (string.IsNullOrWhiteSpace(entry.Service) || entry.OldStart is null)
+                    break;
+
+                using var baseKey = RegistryKey.OpenBaseKey(RegistryHive.LocalMachine, RegistryView.Registry64);
+                using var key = baseKey.OpenSubKey($@"SYSTEM\CurrentControlSet\Services\{entry.Service}", writable: true);
+                if (key is null) break;
+
+                key.SetValue("Start", entry.OldStart.Value, RegistryValueKind.DWord);
+                if (entry.OldStart.Value <= 3)
+                    RunProcess("sc.exe", $"start \"{entry.Service}\"", _ => { }, ignoreErrors: true);
+                break;
+            }
+
+            case "powerplan":
+            {
+                if (!string.IsNullOrWhiteSpace(entry.OldPlan))
+                    RunCapture("powercfg.exe", $"/setactive {entry.OldPlan}");
+                break;
+            }
+        }
+    }
+
+    private bool HasJournalEntry(string tweakId, string type, string? path, string? name, string? service)
+        => _journal.Any(e =>
+            e.TweakId == tweakId &&
+            e.Type == type &&
+            e.Path == (path ?? "") &&
+            e.Name == (name ?? "") &&
+            e.Service == (service ?? ""));
+
+    private static (RegistryHive Root, string SubKey) SplitRegistryPath(string path)
+    {
+        var index = path.IndexOf('\\');
+        var rootName = index < 0 ? path : path[..index];
+        var subKey = index < 0 ? "" : path[(index + 1)..];
+
+        var root = rootName.ToUpperInvariant() switch
+        {
+            "HKLM" or "HKEY_LOCAL_MACHINE" => RegistryHive.LocalMachine,
+            "HKCU" or "HKEY_CURRENT_USER" => RegistryHive.CurrentUser,
+            "HKCR" or "HKEY_CLASSES_ROOT" => RegistryHive.ClassesRoot,
+            "HKU" or "HKEY_USERS" => RegistryHive.Users,
+            _ => throw new InvalidOperationException($"Неизвестная ветка реестра: {rootName}")
+        };
+
+        return (root, subKey);
+    }
+
+    private static RegistryValueKind ParseKind(string? kind) => kind?.ToLowerInvariant() switch
+    {
+        "dword" => RegistryValueKind.DWord,
+        "qword" => RegistryValueKind.QWord,
+        "binary" => RegistryValueKind.Binary,
+        "multistring" => RegistryValueKind.MultiString,
+        "expandstring" => RegistryValueKind.ExpandString,
+        _ => RegistryValueKind.String
+    };
+
+    private static object ParseValue(string? kind, string? value)
+    {
+        switch (kind?.ToLowerInvariant())
+        {
+            case "dword":
+                return unchecked((int)long.Parse(value ?? "0", CultureInfo.InvariantCulture));
+            case "qword":
+                return long.Parse(value ?? "0", CultureInfo.InvariantCulture);
+            case "binary":
+                return Convert.FromBase64String(value ?? "");
+            case "multistring":
+                return (value ?? "").Split('\n');
+            default:
+                return value ?? "";
+        }
+    }
+
+    private static string? ToInvariant(object? value) => value switch
+    {
+        null => null,
+        byte[] bytes => Convert.ToBase64String(bytes),
+        string[] lines => string.Join("\n", lines),
+        IFormattable formattable => formattable.ToString(null, CultureInfo.InvariantCulture),
+        _ => value.ToString()
+    };
+
+    private static int StartToValue(string? start) => start?.ToLowerInvariant() switch
+    {
+        "boot" => 0,
+        "system" => 1,
+        "automatic" or "auto" => 2,
+        "disabled" => 4,
+        _ => 3
+    };
+
+    private static async Task RunCommandAsync(string command, Action<string> log)
+    {
+        if (string.IsNullOrWhiteSpace(command))
+            return;
+
+        var psi = new ProcessStartInfo("cmd.exe", "/c " + command)
+        {
+            UseShellExecute = false,
+            CreateNoWindow = true,
+            WindowStyle = ProcessWindowStyle.Hidden
+        };
+
+        using var process = Process.Start(psi)
+            ?? throw new InvalidOperationException("Не удалось запустить команду.");
+
+        var finished = await Task.Run(() => process.WaitForExit(60000));
+        if (!finished)
+        {
+            try { process.Kill(entireProcessTree: true); } catch { }
+            throw new TimeoutException($"Команда не завершилась за 60 секунд: {command}");
+        }
+
+        if (process.ExitCode != 0)
+            throw new InvalidOperationException($"Команда вернула код {process.ExitCode}: {command}");
+
+        log($"   выполнено: {command}");
+    }
+
+    private static void RunProcess(string fileName, string arguments, Action<string> log, bool ignoreErrors)
+    {
+        try
+        {
+            var psi = new ProcessStartInfo(fileName, arguments)
+            {
+                UseShellExecute = false,
+                CreateNoWindow = true,
+                WindowStyle = ProcessWindowStyle.Hidden
+            };
+            using var process = Process.Start(psi);
+            process?.WaitForExit(15000);
+            if (!ignoreErrors && process is { ExitCode: not 0 })
+                log($"   предупреждение: {fileName} {arguments} → код {process.ExitCode}");
+        }
+        catch (Exception ex)
+        {
+            if (!ignoreErrors)
+                log($"   предупреждение: {ex.Message}");
+        }
+    }
+
+    private List<JournalEntry> LoadJournal()
+    {
+        try
+        {
+            if (!File.Exists(_journalPath))
+                return new List<JournalEntry>();
+
+            var json = File.ReadAllText(_journalPath);
+            return JsonSerializer.Deserialize<List<JournalEntry>>(json) ?? new List<JournalEntry>();
+        }
+        catch
+        {
+            return new List<JournalEntry>();
+        }
+    }
+
+    private void SaveJournal()
+    {
+        try
+        {
+            File.WriteAllText(_journalPath, JsonSerializer.Serialize(_journal, new JsonSerializerOptions
+            {
+                WriteIndented = true
+            }));
+        }
+        catch
+        {
+            // журнал не критичен для работы приложения
+        }
+    }
+
+    /// <summary>Считает уже применёнными твики, для которых есть записи в журнале
+    /// (обновление со старой версии, где applied.json ещё не существовал).</summary>
+    private void SeedAppliedFromJournal()
+    {
+        var journalIds = _journal
+            .Select(e => e.TweakId)
+            .Where(id => !string.IsNullOrEmpty(id) && !_applied.Contains(id))
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToList();
+
+        if (journalIds.Count == 0)
+            return;
+
+        foreach (var id in journalIds)
+            _applied.Add(id);
+
+        SaveApplied();
+    }
+
+    private HashSet<string> LoadApplied()
+    {
+        try
+        {
+            if (!File.Exists(_appliedPath))
+                return new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+            var json = File.ReadAllText(_appliedPath);
+            var ids = JsonSerializer.Deserialize<List<string>>(json);
+            return new HashSet<string>(ids ?? new List<string>(), StringComparer.OrdinalIgnoreCase);
+        }
+        catch
+        {
+            return new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        }
+    }
+
+    private void SaveApplied()
+    {
+        try
+        {
+            File.WriteAllText(_appliedPath, JsonSerializer.Serialize(_applied, new JsonSerializerOptions
+            {
+                WriteIndented = true
+            }));
+        }
+        catch
+        {
+            // список применённых твиков не критичен
+        }
+    }
+
+    private sealed class Catalog
+    {
+        public List<Tweak> Tweaks { get; set; } = new();
+    }
+
+    private sealed class JournalEntry
+    {
+        public string TweakId { get; set; } = "";
+        public string Type { get; set; } = "";
+        public string Path { get; set; } = "";
+        public string Name { get; set; } = "";
+        public bool Existed { get; set; }
+        public string? Kind { get; set; }
+        public string? OldValue { get; set; }
+        public string? Service { get; set; }
+        public int? OldStart { get; set; }
+        public string? OldPlan { get; set; }
+        public DateTime At { get; set; }
+    }
+}
