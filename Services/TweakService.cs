@@ -20,6 +20,7 @@ public sealed class TweakService
     private readonly string _journalPath;
     private readonly string _appliedPath;
     private readonly HashSet<string> _irreversible;
+    private readonly HashSet<string> _journalBased;
     private readonly SemaphoreSlim _gate = new(1, 1);
     private List<JournalEntry> _journal;
     private HashSet<string> _applied;
@@ -34,8 +35,15 @@ public sealed class TweakService
         _appliedPath = Path.Combine(dir, AppliedFileName);
         _journal = LoadJournal();
         _applied = LoadApplied();
-        _irreversible = LoadCatalog()
+        var catalog = LoadCatalog();
+        _irreversible = catalog
             .Where(t => t.Irreversible)
+            .Select(t => t.Id)
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+        // Твики с действиями реестра/служб/схемы питания хранят прежние
+        // значения только в журнале — для них его потеря критична.
+        _journalBased = catalog
+            .Where(t => t.Apply.Any(a => !string.Equals(a.Type, "command", StringComparison.OrdinalIgnoreCase)))
             .Select(t => t.Id)
             .ToHashSet(StringComparer.OrdinalIgnoreCase);
         SeedAppliedFromJournal();
@@ -509,14 +517,14 @@ public sealed class TweakService
             e.Name == (name ?? "") &&
             e.Service == (service ?? ""));
 
-    /// <summary>applied.json содержит обратимые твики, но журнал пуст —
-    /// значит журнал потерян, откат по нему недостоверен.</summary>
+    /// <summary>applied.json содержит твики, которые хранят прежние значения
+    /// в журнале, но журнал пуст — значит он потерян, откат недостоверен.</summary>
     private bool JournalLost()
     {
         if (_journal.Count > 0 || _applied.Count == 0)
             return false;
 
-        return _applied.Any(id => !_irreversible.Contains(id));
+        return _applied.Any(id => _journalBased.Contains(id));
     }
 
     private static (RegistryHive Root, string SubKey) SplitRegistryPath(string path)
