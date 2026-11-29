@@ -422,13 +422,18 @@ public sealed class DiagnosticsService
             if (process is null)
                 return (-1, "");
 
-            var output = process.StandardOutput.ReadToEnd() + process.StandardError.ReadToEnd();
+            // Параллельное чтение stdout/stderr исключает взаимную блокировку.
+            var stdoutTask = process.StandardOutput.ReadToEndAsync();
+            var stderrTask = process.StandardError.ReadToEndAsync();
+
             if (!process.WaitForExit(timeoutMs))
             {
                 try { process.Kill(entireProcessTree: true); } catch { }
-                return (-1, output);
+                var partial = stdoutTask.GetAwaiter().GetResult() + stderrTask.GetAwaiter().GetResult();
+                return (-1, partial);
             }
 
+            var output = stdoutTask.GetAwaiter().GetResult() + stderrTask.GetAwaiter().GetResult();
             return (process.ExitCode, output);
         }
         catch (Exception ex)

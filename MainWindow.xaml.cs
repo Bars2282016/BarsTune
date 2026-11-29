@@ -79,7 +79,7 @@ public partial class MainWindow : Window
         {
             var item = new TweakItem(tweak);
             if (_tweakService.IsApplied(tweak.Id))
-                item.Status = "применено";
+                item.Status = tweak.Irreversible ? "применено — необратимо" : "применено";
             _tweaks.Add(item);
         }
 
@@ -209,10 +209,18 @@ public partial class MainWindow : Window
             ? $"\nУже применено ранее: {alreadyApplied} — их пропущу."
             : "";
 
+        var irreversible = pending
+            .Where(t => t.Tweak.Irreversible)
+            .Select(t => t.Tweak.Name)
+            .ToList();
+        var irreversibleLine = irreversible.Count > 0
+            ? $"\n\nНеобратимо: {string.Join(", ", irreversible)} — вернуть не получится."
+            : "";
+
         var answer = MessageBox.Show(this,
             $"Применить режим «{mode.Name}»?\n\n" +
             $"{mode.Description}\n\n" +
-            $"Будет применено: {pending.Count} из {selected.Count}.{alreadyLine}\n\n" +
+            $"Будет применено: {pending.Count} из {selected.Count}.{alreadyLine}{irreversibleLine}\n\n" +
             "Сначала будет создана быстрая резервная копия в Документах\n" +
             "и точка восстановления Windows.",
             "BarsTune", MessageBoxButton.YesNo, MessageBoxImage.Question);
@@ -258,7 +266,9 @@ public partial class MainWindow : Window
             {
                 var done = _tweakService.IsApplied(item.Tweak.Id);
                 item.IsSelected = false;
-                item.Status = done ? "применено" : "не применено";
+                item.Status = done
+                    ? (item.Tweak.Irreversible ? "применено — необратимо" : "применено")
+                    : "не применено";
             }
 
             var skippedText = alreadyApplied > 0 ? $", уже было: {alreadyApplied}" : "";
@@ -319,6 +329,8 @@ public partial class MainWindow : Window
             .Where(t => _tweakService.IsApplied(t.Tweak.Id))
             .Select(t => t.Tweak.Id)
             .ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var notAppliedCount = selected.Count - wasApplied.Count;
+        var irreversibleCount = selected.Count(t => t.Tweak.Irreversible && wasApplied.Contains(t.Tweak.Id));
 
         try
         {
@@ -330,10 +342,15 @@ public partial class MainWindow : Window
             {
                 item.Status = !wasApplied.Contains(item.Tweak.Id)
                     ? "не применялось"
-                    : _tweakService.IsApplied(item.Tweak.Id) ? "не откатилось" : "откат выполнен";
+                    : item.Tweak.Irreversible
+                        ? "необратимо"
+                        : _tweakService.IsApplied(item.Tweak.Id) ? "не откатилось" : "откат выполнен";
             }
 
-            var skippedText = result.Skipped > 0 ? $", не применялось: {result.Skipped}" : "";
+            var parts = new List<string>();
+            if (notAppliedCount > 0) parts.Add($"не применялось: {notAppliedCount}");
+            if (irreversibleCount > 0) parts.Add($"необратимо: {irreversibleCount}");
+            var skippedText = parts.Count > 0 ? ", " + string.Join(", ", parts) : "";
             ModeStatus.Text = $"Откат режима «{mode.Name}»: {result.Reverted} из {selected.Count}{skippedText}";
             SetStatus($"Откат режима «{mode.Name}»: {result.Reverted} из {selected.Count}{skippedText}");
         }
@@ -341,6 +358,7 @@ public partial class MainWindow : Window
         {
             AppendLog(TweakLog, ex.ToString());
             ModeStatus.Text = "Ошибка отката";
+            MessageBox.Show(this, ex.Message, "BarsTune", MessageBoxButton.OK, MessageBoxImage.Warning);
         }
         finally
         {
@@ -463,8 +481,16 @@ public partial class MainWindow : Window
             ? $"\nУже применено: {alreadyApplied} — их пропущу."
             : "";
 
+        var irreversible = selected
+            .Where(t => t.Tweak.Irreversible)
+            .Select(t => t.Tweak.Name)
+            .ToList();
+        var irreversibleLine = irreversible.Count > 0
+            ? $"\n\nНеобратимо: {string.Join(", ", irreversible)} — вернуть не получится."
+            : "";
+
         var answer = MessageBox.Show(this,
-            $"Применить выбранные твики ({selected.Count})?{alreadyLine}\n\n" +
+            $"Применить выбранные твики ({selected.Count})?{alreadyLine}{irreversibleLine}\n\n" +
             "Перед изменениями будет создана быстрая резервная копия в Документах.",
             "BarsTune", MessageBoxButton.YesNo, MessageBoxImage.Question);
 
@@ -500,7 +526,9 @@ public partial class MainWindow : Window
             foreach (var item in checkedItems)
             {
                 var done = _tweakService.IsApplied(item.Tweak.Id);
-                item.Status = done ? "применено" : "не применено";
+                item.Status = done
+                    ? (item.Tweak.Irreversible ? "применено — необратимо" : "применено")
+                    : "не применено";
                 if (done)
                     item.IsSelected = false;
             }
@@ -550,9 +578,16 @@ public partial class MainWindow : Window
         var skipLine = neverApplied > 0
             ? $"\nНе применялось и будет пропущено: {neverApplied}."
             : "";
+        var irreversible = selected
+            .Where(t => t.Tweak.Irreversible)
+            .Select(t => t.Tweak.Name)
+            .ToList();
+        var irreversibleLine = irreversible.Count > 0
+            ? $"\nНеобратимо и останется как есть: {string.Join(", ", irreversible)}."
+            : "";
 
         var answer = MessageBox.Show(this,
-            $"Откатить выбранные твики ({selected.Count} из {checkedItems.Count})?{skipLine}",
+            $"Откатить выбранные твики ({selected.Count} из {checkedItems.Count})?{skipLine}{irreversibleLine}",
             "BarsTune", MessageBoxButton.YesNo, MessageBoxImage.Question);
 
         if (answer != MessageBoxResult.Yes)
@@ -567,6 +602,7 @@ public partial class MainWindow : Window
         var wasApplied = selected
             .Select(t => t.Tweak.Id)
             .ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var irreversibleCount = selected.Count(t => t.Tweak.Irreversible);
 
         try
         {
@@ -578,10 +614,15 @@ public partial class MainWindow : Window
             {
                 item.Status = !wasApplied.Contains(item.Tweak.Id)
                     ? "не применялось"
-                    : _tweakService.IsApplied(item.Tweak.Id) ? "не откатилось" : "откат выполнен";
+                    : item.Tweak.Irreversible
+                        ? "необратимо"
+                        : _tweakService.IsApplied(item.Tweak.Id) ? "не откатилось" : "откат выполнен";
             }
 
-            var skippedText = neverApplied > 0 ? $", не применялось: {neverApplied}" : "";
+            var parts = new List<string>();
+            if (neverApplied > 0) parts.Add($"не применялось: {neverApplied}");
+            if (irreversibleCount > 0) parts.Add($"необратимо: {irreversibleCount}");
+            var skippedText = parts.Count > 0 ? ", " + string.Join(", ", parts) : "";
             TweakStatus.Text = $"Откачено: {result.Reverted} из {selected.Count}{skippedText}";
             SetStatus($"Откат выполнен: {result.Reverted} из {selected.Count}{skippedText}");
         }
@@ -589,6 +630,7 @@ public partial class MainWindow : Window
         {
             AppendLog(TweakLog, ex.ToString());
             TweakStatus.Text = "Ошибка отката";
+            MessageBox.Show(this, ex.Message, "BarsTune", MessageBoxButton.OK, MessageBoxImage.Warning);
         }
         finally
         {
@@ -612,9 +654,17 @@ public partial class MainWindow : Window
             return;
         }
 
+        var irreversible = applied
+            .Where(t => t.Tweak.Irreversible)
+            .Select(t => t.Tweak.Name)
+            .ToList();
+        var irreversibleLine = irreversible.Count > 0
+            ? $"\n\nНеобратимо и останется как есть: {string.Join(", ", irreversible)}."
+            : "";
+
         var answer = MessageBox.Show(this,
             $"Откатить все применённые твики ({applied.Count})?\n\n" +
-            "Значения реестра и служб будут возвращены по журналу.",
+            $"Значения реестра и служб будут возвращены по журналу.{irreversibleLine}",
             "BarsTune", MessageBoxButton.YesNo, MessageBoxImage.Question);
 
         if (answer != MessageBoxResult.Yes)
@@ -635,18 +685,23 @@ public partial class MainWindow : Window
 
             foreach (var item in applied)
             {
-                item.Status = _tweakService.IsApplied(item.Tweak.Id) ? "не откатилось" : "откат выполнен";
+                item.Status = item.Tweak.Irreversible
+                    ? "необратимо"
+                    : _tweakService.IsApplied(item.Tweak.Id) ? "не откатилось" : "откат выполнен";
                 item.IsSelected = false;
             }
 
-            TweakStatus.Text = $"Откачено: {result.Reverted} из {applied.Count}";
-            SetStatus($"Откат всех твиков: {result.Reverted} из {applied.Count}");
+            var irreversibleCount = applied.Count(t => t.Tweak.Irreversible);
+            var skippedText = irreversibleCount > 0 ? $", необратимо: {irreversibleCount}" : "";
+            TweakStatus.Text = $"Откачено: {result.Reverted} из {applied.Count}{skippedText}";
+            SetStatus($"Откат всех твиков: {result.Reverted} из {applied.Count}{skippedText}");
         }
         catch (Exception ex)
         {
             AppendLog(TweakLog, ex.ToString());
             TweakStatus.Text = "Ошибка отката";
             SetStatus("Ошибка отката");
+            MessageBox.Show(this, ex.Message, "BarsTune", MessageBoxButton.OK, MessageBoxImage.Warning);
         }
         finally
         {

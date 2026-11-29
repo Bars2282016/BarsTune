@@ -244,17 +244,13 @@ public sealed class BackupService
             {
                 UseShellExecute = false,
                 CreateNoWindow = true,
-                WindowStyle = ProcessWindowStyle.Hidden,
-                RedirectStandardOutput = true,
-                RedirectStandardError = true
+                WindowStyle = ProcessWindowStyle.Hidden
             };
 
             using var process = Process.Start(psi);
             if (process is null)
                 return false;
 
-            process.StandardOutput.ReadToEnd();
-            process.StandardError.ReadToEnd();
             process.WaitForExit(15000);
             return process.HasExited && process.ExitCode == 0 && File.Exists(file);
         }

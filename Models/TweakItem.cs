@@ -12,14 +12,16 @@ public sealed class TweakItem : ObservableObject
     public string Name => Tweak.Name;
     public string Description => Tweak.Description;
     public string Category => Tweak.Category;
-    public string Risk => Tweak.Risk;
+    public string Risk => Tweak.Irreversible ? "high" : Tweak.Risk;
 
-    public string RiskLabel => Tweak.Risk switch
-    {
-        "high" => "Высокий риск",
-        "medium" => "Средний риск",
-        _ => "Безопасно"
-    };
+    public string RiskLabel => Tweak.Irreversible
+        ? "Необратимо"
+        : Tweak.Risk switch
+        {
+            "high" => "Высокий риск",
+            "medium" => "Средний риск",
+            _ => "Безопасно"
+        };
 
     public bool IsSelected
     {

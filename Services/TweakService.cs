@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Globalization;
 using System.IO;
+using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using Microsoft.Win32;
@@ -18,13 +19,14 @@ public sealed class TweakService
     private const string AppliedFileName = "applied.json";
     private readonly string _journalPath;
     private readonly string _appliedPath;
+    private readonly HashSet<string> _irreversible;
     private readonly SemaphoreSlim _gate = new(1, 1);
     private List<JournalEntry> _journal;
     private HashSet<string> _applied;
 
-    public TweakService()
+    public TweakService(string? dataDirectory = null)
     {
-        var dir = Path.Combine(
+        var dir = dataDirectory ?? Path.Combine(
             Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
             "BarsTune");
         Directory.CreateDirectory(dir);
@@ -32,6 +34,10 @@ public sealed class TweakService
         _appliedPath = Path.Combine(dir, AppliedFileName);
         _journal = LoadJournal();
         _applied = LoadApplied();
+        _irreversible = LoadCatalog()
+            .Where(t => t.Irreversible)
+            .Select(t => t.Id)
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
         SeedAppliedFromJournal();
     }
 
@@ -69,6 +75,9 @@ public sealed class TweakService
                     log("   уже применено — пропущено");
                     continue;
                 }
+
+                if (tweak.Irreversible)
+                    log("   внимание: действие необратимо");
 
                 var allOk = true;
                 foreach (var action in tweak.Apply)
@@ -108,6 +117,14 @@ public sealed class TweakService
         await _gate.WaitAsync();
         try
         {
+            // Если applied.json непустой, а журнала нет, откат вернул бы
+            // захардкоженные значения вместо прежних настроек пользователя.
+            if (JournalLost())
+                throw new InvalidOperationException(
+                    "Журнал изменений повреждён или отсутствует, поэтому откат заблокирован: " +
+                    "иначе вернулись бы значения по умолчанию вместо ваших. " +
+                    "Восстановите реестр из резервной копии в Документах\\BarsTune.");
+
             var reverted = 0;
             var skipped = 0;
             foreach (var tweak in tweaks)
@@ -124,6 +141,15 @@ public sealed class TweakService
                 {
                     skipped++;
                     log("   не применялся — пропущено");
+                    continue;
+                }
+
+                // Необратимые действия (удаление Cortana) нельзя вернуть:
+                // не выдаём «откат выполнен» и не убираем твик из applied.json.
+                if (tweak.Irreversible)
+                {
+                    skipped++;
+                    log("   необратимо — пропущено (вернуть нельзя)");
                     continue;
                 }
 
@@ -408,9 +434,19 @@ public sealed class TweakService
             if (process is null)
                 return (-1, "");
 
-            var output = process.StandardOutput.ReadToEnd() + process.StandardError.ReadToEnd();
-            process.WaitForExit(15000);
-            return (process.HasExited ? process.ExitCode : -1, output);
+            // Читаем оба потока одновременно, иначе переполненный stderr
+            // блокирует дочерний процесс и WaitForExit зависает.
+            var stdoutTask = process.StandardOutput.ReadToEndAsync();
+            var stderrTask = process.StandardError.ReadToEndAsync();
+
+            var exited = process.WaitForExit(15000);
+            if (!exited)
+            {
+                try { process.Kill(entireProcessTree: true); } catch { }
+            }
+
+            var output = stdoutTask.GetAwaiter().GetResult() + stderrTask.GetAwaiter().GetResult();
+            return (exited ? process.ExitCode : -1, output);
         }
         catch (Exception ex)
         {
@@ -472,6 +508,16 @@ public sealed class TweakService
             e.Path == (path ?? "") &&
             e.Name == (name ?? "") &&
             e.Service == (service ?? ""));
+
+    /// <summary>applied.json содержит обратимые твики, но журнал пуст —
+    /// значит журнал потерян, откат по нему недостоверен.</summary>
+    private bool JournalLost()
+    {
+        if (_journal.Count > 0 || _applied.Count == 0)
+            return false;
+
+        return _applied.Any(id => !_irreversible.Contains(id));
+    }
 
     private static (RegistryHive Root, string SubKey) SplitRegistryPath(string path)
     {
@@ -604,16 +650,31 @@ public sealed class TweakService
 
     private void SaveJournal()
     {
+        var json = JsonSerializer.Serialize(_journal, new JsonSerializerOptions
+        {
+            WriteIndented = true
+        });
+        WriteAtomic(_journalPath, json);
+    }
+
+    /// <summary>Атомарная запись: сначала .tmp, затем подмена файла с .bak.
+    /// Так обрыв питания не оставляет пустой журнал.</summary>
+    private static void WriteAtomic(string path, string content)
+    {
+        var tmp = path + ".tmp";
+        var bak = path + ".bak";
+        File.WriteAllText(tmp, content, new UTF8Encoding(false));
+
         try
         {
-            File.WriteAllText(_journalPath, JsonSerializer.Serialize(_journal, new JsonSerializerOptions
-            {
-                WriteIndented = true
-            }));
+            if (File.Exists(path))
+                File.Replace(tmp, path, bak, ignoreMetadataErrors: true);
+            else
+                File.Move(tmp, path);
         }
         catch
         {
-            // журнал не критичен для работы приложения
+            File.Move(tmp, path, overwrite: true);
         }
     }
 
@@ -633,7 +694,8 @@ public sealed class TweakService
         foreach (var id in journalIds)
             _applied.Add(id);
 
-        SaveApplied();
+        try { SaveApplied(); }
+        catch { /* при старте не критично: applied пересоберётся из журнала */ }
     }
 
     private HashSet<string> LoadApplied()
@@ -655,17 +717,11 @@ public sealed class TweakService
 
     private void SaveApplied()
     {
-        try
+        var json = JsonSerializer.Serialize(_applied, new JsonSerializerOptions
         {
-            File.WriteAllText(_appliedPath, JsonSerializer.Serialize(_applied, new JsonSerializerOptions
-            {
-                WriteIndented = true
-            }));
-        }
-        catch
-        {
-            // список применённых твиков не критичен
-        }
+            WriteIndented = true
+        });
+        WriteAtomic(_appliedPath, json);
     }
 
     private sealed class Catalog

@@ -45,7 +45,7 @@ public static class TweakModes
         "max",
         "Максимальный",
         "Всё сразу",
-        "Всё из Нормального + службы, гибернация, UTC и режим максимальной производительности.",
+        "Всё из Нормального + службы, гибернация и режим максимальной производительности.",
         Normal.TweakIds
             .Concat(new[]
             {
@@ -53,7 +53,6 @@ public static class TweakModes
                 "remote-registry",
                 "fax",
                 "hibernation",
-                "utc-time",
                 "max-performance"
             })
             .ToArray());

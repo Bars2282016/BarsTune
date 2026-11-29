@@ -7,6 +7,8 @@ public sealed class Tweak
     public string Description { get; set; } = "";
     public string Category { get; set; } = "";
     public string Risk { get; set; } = "low";
+    /// <summary>Действие нельзя вернуть (например, удаление пакета Cortana).</summary>
+    public bool Irreversible { get; set; }
     public List<TweakAction> Apply { get; set; } = new();
     public List<TweakAction> Revert { get; set; } = new();
 }

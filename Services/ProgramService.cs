@@ -27,9 +27,7 @@ public sealed class ProgramService
             var psi = new ProcessStartInfo("winget", "--version")
             {
                 UseShellExecute = false,
-                CreateNoWindow = true,
-                RedirectStandardOutput = true,
-                RedirectStandardError = true
+                CreateNoWindow = true
             };
             using var process = Process.Start(psi);
             if (process is null) return false;

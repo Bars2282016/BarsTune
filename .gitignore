@@ -3,5 +3,6 @@ bin/
 obj/
 dist/
 dist.tmp/
+video/
 *.user
 .vs/

@@ -3,7 +3,7 @@
     {
       "id": "telemetry",
       "name": "Отключить телеметрию",
-      "description": "Запрещает сбор диагностических данных и отключает службы DiagTrack и dmwappushservice.",
+      "description": "Отключает службы DiagTrack и dmwappushservice и задаёт политику AllowTelemetry=0. На Windows 10 Pro значение политики может принудительно подниматься до 1 — основной эффект даёт отключение служб.",
       "category": "Приватность",
       "risk": "low",
       "apply": [
@@ -94,6 +94,7 @@
       "description": "Удаляет Cortana у всех пользователей и запрещает установку новым профилям. Действие необратимо.",
       "category": "Приватность",
       "risk": "low",
+      "irreversible": true,
       "apply": [
         { "type": "command", "command": "powershell -NoProfile -ExecutionPolicy Bypass -Command \"Get-AppxPackage -AllUsers *Cortana* | Remove-AppxPackage -AllUsers -ErrorAction SilentlyContinue; Get-AppxPackage -AllUsers *549981C3F5F10* | Remove-AppxPackage -AllUsers -ErrorAction SilentlyContinue; Get-AppxProvisionedPackage -Online | Where-Object { $_.DisplayName -like '*Cortana*' -or $_.DisplayName -like '*549981C3F5F10*' } | Remove-AppxProvisionedPackage -Online -ErrorAction SilentlyContinue\"" }
       ],
@@ -180,7 +181,7 @@
     {
       "id": "hibernation",
       "name": "Отключить гибернацию",
-      "description": "Освобождает место на диске (hiberfil.sys) и убирает спящий режим.",
+      "description": "Освобождает место на диске (hiberfil.sys) и убирает спящий режим. Также отключается быстрый запуск — включение Windows может стать медленнее.",
       "category": "Производительность",
       "risk": "medium",
       "apply": [
@@ -236,8 +237,8 @@
     {
       "id": "utc-time",
       "name": "Хранить время в UTC",
-      "description": "Устраняет сдвиг времени при двойной загрузке с Linux.",
-      "category": "Производительность",
+      "description": "Только для двойной загрузки с Linux. На обычной Windows после перезагрузки часы уедут на разницу часовых поясов.",
+      "category": "Двойная загрузка",
       "risk": "medium",
       "apply": [
         { "type": "registry", "path": "HKLM\\SYSTEM\\CurrentControlSet\\Control\\TimeZoneInformation", "name": "RealTimeIsUniversal", "kind": "DWord", "value": "1" }

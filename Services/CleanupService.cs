@@ -329,8 +329,11 @@ public sealed class CleanupService
             if (process is null)
                 return (-1, "");
 
-            var output = process.StandardOutput.ReadToEnd() + process.StandardError.ReadToEnd();
+            // Оба потока читаем параллельно, чтобы не поймать дедлок на stderr.
+            var stdoutTask = process.StandardOutput.ReadToEndAsync();
+            var stderrTask = process.StandardError.ReadToEndAsync();
             process.WaitForExit();
+            var output = stdoutTask.GetAwaiter().GetResult() + stderrTask.GetAwaiter().GetResult();
             return (process.ExitCode, output);
         }
         catch (Exception ex)

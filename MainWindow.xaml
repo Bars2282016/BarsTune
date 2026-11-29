@@ -37,7 +37,7 @@
                                        TextWrapping="Wrap" />
                         </StackPanel>
                     </Border>
-                    <TextBlock Text="BarsTune 0.1 · MVP" FontSize="10.5" Foreground="#44536B" Margin="4,0,0,0" />
+                    <TextBlock Text="BarsTune 0.1.1 · MVP" FontSize="10.5" Foreground="#44536B" Margin="4,0,0,0" />
                 </StackPanel>
 
                 <StackPanel Margin="14,0">
@@ -517,8 +517,19 @@
                                                     </Style.Triggers>
                                                 </Style>
                                             </Border.Style>
-                                            <TextBlock Text="{Binding RiskLabel}" FontSize="10.5"
-                                                       Foreground="{StaticResource TextMuted}" />
+                                            <TextBlock Text="{Binding RiskLabel}" FontSize="10.5">
+                                                <TextBlock.Style>
+                                                    <Style TargetType="TextBlock">
+                                                        <Setter Property="Foreground" Value="{StaticResource TextMuted}" />
+                                                        <Style.Triggers>
+                                                            <DataTrigger Binding="{Binding Risk}" Value="high">
+                                                                <Setter Property="Foreground" Value="#B91C1C" />
+                                                                <Setter Property="FontWeight" Value="SemiBold" />
+                                                            </DataTrigger>
+                                                        </Style.Triggers>
+                                                    </Style>
+                                                </TextBlock.Style>
+                                            </TextBlock>
                                         </Border>
                                     </Grid>
                                 </DataTemplate>
@@ -702,7 +713,7 @@
                                         <TextBlock Text="&#xE946;" Style="{StaticResource Glyph}" />
                                     </Border>
                                     <StackPanel Margin="13,0,0,0" VerticalAlignment="Center">
-                                        <TextBlock Text="BarsTune 0.1" Style="{StaticResource SectionTitle}" />
+                                        <TextBlock Text="BarsTune 0.1.1" Style="{StaticResource SectionTitle}" />
                                         <TextBlock Text="Открытая утилита без телеметрии и подписок."
                                                    Style="{StaticResource SectionHint}" />
                                     </StackPanel>
