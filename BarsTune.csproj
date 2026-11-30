@@ -10,11 +10,19 @@
     <RootNamespace>BarsTune</RootNamespace>
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <ApplicationIcon>Assets\app.ico</ApplicationIcon>
-    <Version>0.1.1</Version>
+    <Version>0.1.2</Version>
     <Authors>BarsTune</Authors>
     <Product>BarsTune</Product>
     <Description>Оптимизация и обслуживание Windows</Description>
   </PropertyGroup>
+
+  <ItemGroup>
+    <Compile Remove="tests\**" />
+    <None Remove="tests\**" />
+    <Page Remove="tests\**" />
+    <EmbeddedResource Remove="tests\**" />
+    <Resource Remove="tests\**" />
+  </ItemGroup>
 
   <ItemGroup>
     <EmbeddedResource Include="Data\tweaks.json" />

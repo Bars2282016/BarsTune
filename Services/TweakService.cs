@@ -19,14 +19,18 @@ public sealed class TweakService
     private const string AppliedFileName = "applied.json";
     private readonly string _journalPath;
     private readonly string _appliedPath;
+    private readonly IReadOnlyList<Tweak>? _catalogOverride;
+    private readonly IReadOnlyList<Tweak> _catalog;
     private readonly HashSet<string> _irreversible;
     private readonly HashSet<string> _journalBased;
     private readonly SemaphoreSlim _gate = new(1, 1);
     private List<JournalEntry> _journal;
     private HashSet<string> _applied;
+    private bool _journalRecovered;
 
-    public TweakService(string? dataDirectory = null)
+    public TweakService(string? dataDirectory = null, IReadOnlyList<Tweak>? catalog = null)
     {
+        _catalogOverride = catalog;
         var dir = dataDirectory ?? Path.Combine(
             Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
             "BarsTune");
@@ -35,14 +39,14 @@ public sealed class TweakService
         _appliedPath = Path.Combine(dir, AppliedFileName);
         _journal = LoadJournal();
         _applied = LoadApplied();
-        var catalog = LoadCatalog();
-        _irreversible = catalog
+        _catalog = LoadCatalog();
+        _irreversible = _catalog
             .Where(t => t.Irreversible)
             .Select(t => t.Id)
             .ToHashSet(StringComparer.OrdinalIgnoreCase);
         // Твики с действиями реестра/служб/схемы питания хранят прежние
         // значения только в журнале — для них его потеря критична.
-        _journalBased = catalog
+        _journalBased = _catalog
             .Where(t => t.Apply.Any(a => !string.Equals(a.Type, "command", StringComparison.OrdinalIgnoreCase)))
             .Select(t => t.Id)
             .ToHashSet(StringComparer.OrdinalIgnoreCase);
@@ -54,7 +58,9 @@ public sealed class TweakService
     /// <summary>Твик уже применён и не требует повторного прогона.</summary>
     public bool IsApplied(string tweakId) => _applied.Contains(tweakId);
 
-    public IReadOnlyList<Tweak> LoadCatalog()
+    public IReadOnlyList<Tweak> LoadCatalog() => _catalogOverride ?? LoadEmbeddedCatalog();
+
+    private static IReadOnlyList<Tweak> LoadEmbeddedCatalog()
     {
         var assembly = typeof(TweakService).Assembly;
         using var stream = assembly.GetManifestResourceStream("BarsTune.Data.tweaks.json")
@@ -127,11 +133,16 @@ public sealed class TweakService
         {
             // Если applied.json непустой, а журнала нет, откат вернул бы
             // захардкоженные значения вместо прежних настроек пользователя.
-            if (JournalLost())
+            var lost = LostJournalTweaks();
+            if (lost.Count > 0)
                 throw new InvalidOperationException(
                     "Журнал изменений повреждён или отсутствует, поэтому откат заблокирован: " +
                     "иначе вернулись бы значения по умолчанию вместо ваших. " +
+                    $"Затронуты: {string.Join(", ", lost.Select(DisplayName))}. " +
                     "Восстановите реестр из резервной копии в Документах\\BarsTune.");
+
+            if (_journalRecovered)
+                log("   журнал восстановлен из journal.json.bak");
 
             var reverted = 0;
             var skipped = 0;
@@ -519,13 +530,17 @@ public sealed class TweakService
 
     /// <summary>applied.json содержит твики, которые хранят прежние значения
     /// в журнале, но журнал пуст — значит он потерян, откат недостоверен.</summary>
-    private bool JournalLost()
+    private List<string> LostJournalTweaks()
     {
         if (_journal.Count > 0 || _applied.Count == 0)
-            return false;
+            return new List<string>();
 
-        return _applied.Any(id => _journalBased.Contains(id));
+        return _applied.Where(_journalBased.Contains).ToList();
     }
+
+    private string DisplayName(string tweakId) =>
+        _catalog.FirstOrDefault(t => string.Equals(t.Id, tweakId, StringComparison.OrdinalIgnoreCase))?.Name
+        ?? tweakId;
 
     private static (RegistryHive Root, string SubKey) SplitRegistryPath(string path)
     {
@@ -642,17 +657,40 @@ public sealed class TweakService
 
     private List<JournalEntry> LoadJournal()
     {
+        var journal = TryLoadJournal(_journalPath);
+        if (journal is not null)
+            return journal;
+
+        // Основной файл повреждён — атомарная запись оставила предыдущую
+        // версию в .bak. Без этой попытки откат блокировался бы зря.
+        var backupPath = _journalPath + ".bak";
+        var backup = TryLoadJournal(backupPath);
+        if (backup is null || backup.Count == 0)
+            return new List<JournalEntry>();
+
+        _journalRecovered = true;
+        try { File.Copy(backupPath, _journalPath, overwrite: true); }
+        catch { /* починить файл не удалось — работаем с копией в памяти */ }
+        return backup;
+    }
+
+    /// <summary>null — файл есть, но прочитать его не удалось (повреждён).</summary>
+    private static List<JournalEntry>? TryLoadJournal(string path)
+    {
         try
         {
-            if (!File.Exists(_journalPath))
+            if (!File.Exists(path))
                 return new List<JournalEntry>();
 
-            var json = File.ReadAllText(_journalPath);
-            return JsonSerializer.Deserialize<List<JournalEntry>>(json) ?? new List<JournalEntry>();
+            var json = File.ReadAllText(path);
+            if (string.IsNullOrWhiteSpace(json))
+                return null;
+
+            return JsonSerializer.Deserialize<List<JournalEntry>>(json);
         }
         catch
         {
-            return new List<JournalEntry>();
+            return null;
         }
     }
 

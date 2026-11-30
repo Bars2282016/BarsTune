@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.IO;
 using System.Text;
+using System.Text.RegularExpressions;
 using BarsTune.Models;
 
 namespace BarsTune.Services;
@@ -11,9 +12,21 @@ namespace BarsTune.Services;
 /// </summary>
 public sealed class BackupService
 {
-    public string BaseDirectory => Path.Combine(
-        Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments),
-        "BarsTune");
+    private readonly string _baseDirectory;
+    private readonly string _journalPath;
+
+    public BackupService(string? baseDirectory = null, string? journalPath = null)
+    {
+        _baseDirectory = baseDirectory ?? Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments),
+            "BarsTune");
+        _journalPath = journalPath ?? Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+            "BarsTune",
+            "journal.json");
+    }
+
+    public string BaseDirectory => _baseDirectory;
 
     public string LastBackupDirectory { get; private set; } = "";
 
@@ -26,11 +39,20 @@ public sealed class BackupService
 
         Directory.CreateDirectory(directory);
 
+        // Службы живут в реестре, но действий типа registry у них нет —
+        // без отдельной выгрузки HKLM\SYSTEM\...\Services\<имя> в копии
+        // не осталось бы ничего, что можно вернуть вручную.
         var keys = tweaks
             .SelectMany(t => t.Apply)
-            .Where(a => string.Equals(a.Type, "registry", StringComparison.OrdinalIgnoreCase))
-            .Select(a => a.Path ?? "")
-            .Where(path => path.Length > 0)
+            .Select(action => action.Type.ToLowerInvariant() switch
+            {
+                "registry" => action.Path,
+                "service" when !string.IsNullOrWhiteSpace(action.Service) =>
+                    $@"HKLM\SYSTEM\CurrentControlSet\Services\{action.Service}",
+                _ => null
+            })
+            .Where(path => !string.IsNullOrWhiteSpace(path))
+            .Select(path => path!)
             .Distinct(StringComparer.OrdinalIgnoreCase)
             .ToList();
 
@@ -50,13 +72,15 @@ public sealed class BackupService
         info.AppendLine($"Режим:    {modeName}");
         info.AppendLine($"Дата:     {DateTime.Now:yyyy-MM-dd HH:mm:ss}");
         info.AppendLine($"Компьютер: {Environment.MachineName}");
+        info.AppendLine($"Схема питания: {ReadPowerScheme()}");
         info.AppendLine();
         info.AppendLine("Твики:");
         foreach (var tweak in tweaks)
             info.AppendLine($"  - {tweak.Name} ({tweak.Id})");
         info.AppendLine();
         info.AppendLine($"Выгружено ключей: {exported.Count} из {keys.Count}.");
-        info.AppendLine("Файлы .reg содержат прежние значения ключей реестра.");
+        info.AppendLine("Файлы .reg содержат прежние значения ключей реестра, включая ветки служб");
+        info.AppendLine(@"HKLM\SYSTEM\CurrentControlSet\Services\<имя>.");
         info.AppendLine("Чтобы вернуть значение вручную — двойной клик по нужному .reg.");
 
         if (missing.Count > 0)
@@ -69,13 +93,8 @@ public sealed class BackupService
 
         File.WriteAllText(Path.Combine(directory, "info.txt"), info.ToString(), Encoding.UTF8);
 
-        var journal = Path.Combine(
-            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-            "BarsTune",
-            "journal.json");
-
-        if (File.Exists(journal))
-            File.Copy(journal, Path.Combine(directory, "journal-before.json"), overwrite: true);
+        if (File.Exists(_journalPath))
+            File.Copy(_journalPath, Path.Combine(directory, "journal-before.json"), overwrite: true);
 
         LastBackupDirectory = directory;
         return directory;
@@ -87,15 +106,10 @@ public sealed class BackupService
         if (string.IsNullOrWhiteSpace(directory) || !Directory.Exists(directory))
             return;
 
-        var journal = Path.Combine(
-            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-            "BarsTune",
-            "journal.json");
-
         try
         {
-            if (File.Exists(journal))
-                File.Copy(journal, Path.Combine(directory, "journal.json"), overwrite: true);
+            if (File.Exists(_journalPath))
+                File.Copy(_journalPath, Path.Combine(directory, "journal.json"), overwrite: true);
         }
         catch
         {
@@ -105,6 +119,57 @@ public sealed class BackupService
 
     private static string Sanitize(string key) =>
         key.Replace('\\', '_').Replace(':', '_').Replace('/', '_').Replace(' ', '_');
+
+    /// <summary>Текущая схема питания: GUID и название, для info.txt.</summary>
+    private static string ReadPowerScheme()
+    {
+        // chcp 65001 — иначе кириллица названия схемы приходит в OEM-кодировке.
+        var output = RunCapture("cmd.exe", "/c chcp 65001>nul & powercfg.exe /getactivescheme");
+        if (string.IsNullOrWhiteSpace(output))
+            return "не определена";
+
+        var guid = Regex.Match(output,
+            "[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}");
+        if (!guid.Success)
+            return output.Trim();
+
+        var name = Regex.Match(output, @"\(([^)]+)\)");
+        return name.Success ? $"{guid.Value} ({name.Groups[1].Value})" : guid.Value;
+    }
+
+    private static string RunCapture(string fileName, string arguments, int timeoutMs = 15000)
+    {
+        try
+        {
+            var psi = new ProcessStartInfo(fileName, arguments)
+            {
+                UseShellExecute = false,
+                CreateNoWindow = true,
+                WindowStyle = ProcessWindowStyle.Hidden,
+                RedirectStandardOutput = true,
+                RedirectStandardError = true,
+                StandardOutputEncoding = Encoding.UTF8
+            };
+
+            using var process = Process.Start(psi);
+            if (process is null)
+                return "";
+
+            var stdout = process.StandardOutput.ReadToEndAsync();
+            var stderr = process.StandardError.ReadToEndAsync();
+            if (!process.WaitForExit(timeoutMs))
+            {
+                try { process.Kill(entireProcessTree: true); } catch { }
+                return "";
+            }
+
+            return (stdout.GetAwaiter().GetResult() + stderr.GetAwaiter().GetResult()).Trim();
+        }
+        catch
+        {
+            return "";
+        }
+    }
 
     /// <summary>Список резервных копий, отсортированный от новых к старым.</summary>
     public IReadOnlyList<BackupInfo> ListBackups()
