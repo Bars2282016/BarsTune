@@ -58,6 +58,14 @@ public sealed class TweakService
     /// <summary>Твик уже применён и не требует повторного прогона.</summary>
     public bool IsApplied(string tweakId) => _applied.Contains(tweakId);
 
+    /// <summary>Применённые твики из каталога — для отчёта об ошибке.</summary>
+    public IReadOnlyList<Tweak> AppliedTweaks() =>
+        _catalog
+            .Where(t => _applied.Contains(t.Id))
+            .OrderBy(t => t.Category, StringComparer.CurrentCulture)
+            .ThenBy(t => t.Name, StringComparer.CurrentCulture)
+            .ToList();
+
     public IReadOnlyList<Tweak> LoadCatalog() => _catalogOverride ?? LoadEmbeddedCatalog();
 
     private static IReadOnlyList<Tweak> LoadEmbeddedCatalog()

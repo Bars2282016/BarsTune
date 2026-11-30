@@ -3,6 +3,7 @@ bin/
 obj/
 dist/
 dist.tmp/
+dist-fx.tmp/
 video/
 *.user
 .vs/

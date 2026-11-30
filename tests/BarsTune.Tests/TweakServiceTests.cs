@@ -177,4 +177,20 @@ public sealed class TweakServiceTests : IDisposable
         Assert.Equal(0, revert.Reverted);
         Assert.Equal(1, revert.Skipped);
     }
+
+    [Fact]
+    public async Task AppliedTweaksListsCatalogItemsForSupportReport()
+    {
+        var registry = TestCatalog.RegistryTweak(TestCatalog.NewRegistryPath());
+        var command = TestCatalog.Command();
+        var service = CreateService(new[] { registry, command });
+
+        await service.ApplyAsync(new[] { registry }, Log);
+
+        var applied = service.AppliedTweaks();
+
+        Assert.Single(applied);
+        Assert.Equal(registry.Id, applied[0].Id);
+        Assert.Equal(registry.Name, applied[0].Name);
+    }
 }

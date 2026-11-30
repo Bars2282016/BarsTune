@@ -2,6 +2,7 @@ using System.Collections.ObjectModel;
 using System.ComponentModel;
 using System.Diagnostics;
 using System.IO;
+using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Data;
@@ -19,6 +20,7 @@ public partial class MainWindow : Window
     private readonly DiagnosticsService _diagnosticsService = new();
     private readonly RepairService _repairService = new();
     private readonly BackupService _backupService = new();
+    private readonly SystemProtectionService _protectionService = new();
 
     private string _modeId = "light";
     private bool _tweaksBusy;
@@ -36,6 +38,8 @@ public partial class MainWindow : Window
     private readonly HashSet<int> _shownPages = new();
     private CancellationTokenSource? _repairCts;
     private DateTime _lastCleanupAnalysis = DateTime.MinValue;
+    private SystemProtectionStatus? _protectionStatus;
+    private bool _protectionBannerHidden;
 
     public MainWindow()
     {
@@ -53,11 +57,179 @@ public partial class MainWindow : Window
         RefreshBackups();
         UpdateGlobalProgress();
 
+        ModeMaxWarningText.Text = DiagnosticsService.HasBattery()
+            ? "Максимальный режим отключает энергосбережение. На ноутбуке это повышает нагрев корпуса и заметно сокращает время работы от батареи."
+            : "Максимальный режим отключает энергосбережение и может повысить нагрев. На ноутбуке время работы от батареи заметно сократится.";
+
         SetStatus($"Готово · твиков: {_tweaks.Count} · программ: {_programs.Count}");
     }
 
     private async void Window_Loaded(object sender, RoutedEventArgs e)
-        => await RefreshInstalledProgramsAsync();
+    {
+        _ = CheckProtectionAsync();
+        await RefreshInstalledProgramsAsync();
+    }
+
+    // ---------- Защита системы ----------
+
+    private async Task CheckProtectionAsync()
+    {
+        try
+        {
+            _protectionStatus = await Task.Run(_protectionService.GetStatus);
+        }
+        catch
+        {
+            _protectionStatus = SystemProtectionStatus.Unknown;
+        }
+
+        UpdateProtectionBanner();
+        UpdateHelpProtection();
+    }
+
+    private void UpdateProtectionBanner()
+    {
+        if (ProtectionBanner is null)
+            return;
+
+        var status = _protectionStatus;
+        if (_protectionBannerHidden || status is null || !status.Known)
+        {
+            ProtectionBanner.Visibility = Visibility.Collapsed;
+            return;
+        }
+
+        if (status.Enabled && status.RestorePoints > 0)
+        {
+            ProtectionBanner.Visibility = Visibility.Collapsed;
+            return;
+        }
+
+        ProtectionBanner.Visibility = Visibility.Visible;
+
+        if (!status.Enabled)
+        {
+            ProtectionTitle.Text = "Защита системы выключена";
+            ProtectionText.Text =
+                "Точки восстановления Windows не создаются. BarsTune может включить защиту и создать точку — " +
+                "это займёт до минуты. Без неё откат возможен только из резервной копии в Документах.";
+            ProtectionActionButton.Content = "Включить защиту";
+            ProtectionActionButton.Tag = "enable";
+        }
+        else
+        {
+            ProtectionTitle.Text = "Точек восстановления пока нет";
+            ProtectionText.Text =
+                "Защита системы включена, но точек ещё нет. Создайте точку до применения твиков — " +
+                "иначе откат возможен только из резервной копии в Документах.";
+            ProtectionActionButton.Content = "Создать точку";
+            ProtectionActionButton.Tag = "create";
+        }
+    }
+
+    private void UpdateHelpProtection()
+    {
+        if (HelpProtectionText is null)
+            return;
+
+        HelpProtectionText.Text = _protectionStatus switch
+        {
+            null => "Состояние защиты системы пока не проверено.",
+            { Known: false } => "Не удалось проверить защиту системы — нужны права администратора.",
+            { Enabled: false } => "Защита системы выключена: точки восстановления не создаются. " +
+                                 "Включите её кнопкой «Создать точку» — BarsTune включит защиту и создаст точку.",
+            { RestorePoints: 0 } => "Защита системы включена, но точек восстановления ещё нет.",
+            _ => $"Защита системы включена, точек восстановления: {_protectionStatus!.RestorePoints}."
+        };
+    }
+
+    private void ShowRestorePointFailure()
+    {
+        _protectionBannerHidden = false;
+        ProtectionBanner.Visibility = Visibility.Visible;
+        ProtectionTitle.Text = "Точка восстановления не создана";
+        ProtectionText.Text =
+            "Твики применены, но точку восстановления Windows создать не удалось. " +
+            "Откат возможен из резервной копии в Документах; проверьте защиту системы.";
+        ProtectionActionButton.Content = "Проверить защиту";
+        ProtectionActionButton.Tag = "check";
+    }
+
+    private void HideProtectionBanner_Click(object sender, RoutedEventArgs e)
+    {
+        _protectionBannerHidden = true;
+        ProtectionBanner.Visibility = Visibility.Collapsed;
+    }
+
+    private async void ProtectionAction_Click(object sender, RoutedEventArgs e)
+    {
+        var action = (sender as FrameworkElement)?.Tag as string ?? "check";
+        var button = sender as Button;
+
+        if (button is not null)
+            button.IsEnabled = false;
+
+        ShowProgress();
+
+        try
+        {
+            if (action == "check")
+            {
+                // повторная проверка выполнится в finally
+                return;
+            }
+
+            SetStatus(action == "enable"
+                ? "Включаю защиту системы..."
+                : "Создаю точку восстановления...");
+
+            if (action == "enable")
+            {
+                var enabled = await Task.Run(() => _protectionService.EnableAsync(_ => { }));
+                if (!enabled)
+                {
+                    MessageBox.Show(this,
+                        "Не удалось включить защиту системы автоматически.\n\n" +
+                        "Включите вручную: Панель управления → Система → Защита системы → " +
+                        "выберите диск C: → «Настроить» → «Включить защиту системы».",
+                        "BarsTune", MessageBoxButton.OK, MessageBoxImage.Warning);
+                    return;
+                }
+            }
+
+            var result = await _repairService.CreateRestorePointAsync(
+                $"BarsTune — точка перед изменениями — {DateTime.Now:yyyy-MM-dd HH:mm}",
+                _ => { });
+
+            var text = result.Created
+                ? "Защита системы включена, точка восстановления создана."
+                : "Защита системы включена, но точку восстановления создать не удалось.\n\n" +
+                  "Проверьте защиту системы вручную: Панель управления → Система → Защита системы.";
+
+            if (!result.Created && action != "enable")
+                text = "Точку восстановления создать не удалось.\n\n" +
+                       "Проверьте, включена ли защита системы: Панель управления → Система → Защита системы.";
+
+            MessageBox.Show(this, text, "BarsTune", MessageBoxButton.OK,
+                result.Created ? MessageBoxImage.Information : MessageBoxImage.Warning);
+        }
+        catch (Exception ex)
+        {
+            MessageBox.Show(this, ex.Message, "BarsTune", MessageBoxButton.OK, MessageBoxImage.Error);
+        }
+        finally
+        {
+            if (button is not null)
+                button.IsEnabled = true;
+
+            HideProgress();
+            SetStatus("Готово");
+            await CheckProtectionAsync();
+        }
+    }
+
+    private async void CheckProtection_Click(object sender, RoutedEventArgs e)
+        => await CheckProtectionAsync();
 
     private void ShowProgress() => GlobalProgress.Visibility = Visibility.Visible;
 
@@ -174,6 +346,8 @@ public partial class MainWindow : Window
             _modeId = id;
             if (ModeStatus is not null)
                 ModeStatus.Text = "";
+            if (ModeMaxWarning is not null)
+                ModeMaxWarning.Visibility = id == "max" ? Visibility.Visible : Visibility.Collapsed;
         }
     }
 
@@ -217,12 +391,18 @@ public partial class MainWindow : Window
             ? $"\n\nНеобратимо: {string.Join(", ", irreversible)} — вернуть не получится."
             : "";
 
+        var heatLine = mode.Id == "max"
+            ? "\n\nВнимание: максимальный режим отключает энергосбережение. На ноутбуке это заметно повышает нагрев и расход батареи."
+            : "";
+        var protectionLine = _protectionStatus is { Known: true, Enabled: false }
+            ? "\n\nЗащита системы выключена — точка восстановления может не создаться. Останется резервная копия в Документах."
+            : "\n\nСначала будет создана быстрая резервная копия в Документах и точка восстановления Windows.";
+
         var answer = MessageBox.Show(this,
             $"Применить режим «{mode.Name}»?\n\n" +
             $"{mode.Description}\n\n" +
-            $"Будет применено: {pending.Count} из {selected.Count}.{alreadyLine}{irreversibleLine}\n\n" +
-            "Сначала будет создана быстрая резервная копия в Документах\n" +
-            "и точка восстановления Windows.",
+            $"Будет применено: {pending.Count} из {selected.Count}.{alreadyLine}{irreversibleLine}" +
+            heatLine + protectionLine,
             "BarsTune", MessageBoxButton.YesNo, MessageBoxImage.Question);
 
         if (answer != MessageBoxResult.Yes)
@@ -247,13 +427,16 @@ public partial class MainWindow : Window
             AppendLog(TweakLog, "Создаю точку восстановления Windows (до минуты)...");
             ModeStatus.Text = "Создаю точку восстановления Windows...";
 
-            var restoreOk = await _repairService.CreateRestorePointAsync(
+            var restore = await _repairService.CreateRestorePointAsync(
                 $"BarsTune — {mode.Name} — {DateTime.Now:yyyy-MM-dd HH:mm}",
                 message => AppendLog(TweakLog, message));
 
-            AppendLog(TweakLog, restoreOk
-                ? "Точка восстановления создана."
-                : "Точку восстановления создать не удалось — продолжаю с резервной копией.");
+            AppendLog(TweakLog, restore.Created
+                ? "Продолжаю с точкой восстановления и резервной копией."
+                : "Продолжаю только с резервной копией — точка восстановления не создана.");
+
+            if (!restore.Created)
+                ShowRestorePointFailure();
 
             ModeStatus.Text = "Применяю твики...";
             var result = await Task.Run(() => _tweakService.ApplyAsync(
@@ -272,9 +455,10 @@ public partial class MainWindow : Window
             }
 
             var skippedText = alreadyApplied > 0 ? $", уже было: {alreadyApplied}" : "";
+            var restoreSuffix = restore.Created ? "" : " · точка восстановления не создана";
             ModeStatus.Text =
-                $"Режим «{mode.Name}»: {result.Applied} из {pending.Count}{skippedText} · копия в Документах\\BarsTune";
-            SetStatus($"Режим «{mode.Name}» применён: {result.Applied} из {pending.Count}{skippedText}");
+                $"Режим «{mode.Name}»: {result.Applied} из {pending.Count}{skippedText} · копия в Документах\\BarsTune{restoreSuffix}";
+            SetStatus($"Режим «{mode.Name}» применён: {result.Applied} из {pending.Count}{skippedText}{restoreSuffix}");
         }
         catch (Exception ex)
         {
@@ -491,7 +675,8 @@ public partial class MainWindow : Window
 
         var answer = MessageBox.Show(this,
             $"Применить выбранные твики ({selected.Count})?{alreadyLine}{irreversibleLine}\n\n" +
-            "Перед изменениями будет создана быстрая резервная копия в Документах.",
+            "Перед изменениями будет создана быстрая резервная копия в Документах.\n" +
+            "Точка восстановления Windows создаётся при применении режима, а не отдельных твиков.",
             "BarsTune", MessageBoxButton.YesNo, MessageBoxImage.Question);
 
         if (answer != MessageBoxResult.Yes)
@@ -1110,6 +1295,52 @@ public partial class MainWindow : Window
             (log, ct) => _repairService.RestorePointAsync(log, ct));
 
     // ---------- Помощь ----------
+
+    private static string AppVersion =>
+        typeof(MainWindow).Assembly.GetName().Version?.ToString(3) ?? "0.2.0";
+
+    private void ReportProblem_Click(object sender, RoutedEventArgs e)
+    {
+        var body = SupportReport.Build(
+            AppVersion,
+            DiagnosticsService.WindowsName,
+            RuntimeInformation.OSArchitecture.ToString(),
+            RuntimeInformation.FrameworkDescription,
+            DiagnosticsService.IsAdministrator(),
+            DiagnosticsService.HasBattery(),
+            _tweakService.AppliedTweaks(),
+            File.Exists(_tweakService.JournalPath));
+
+        var copied = true;
+        try
+        {
+            Clipboard.SetText(body);
+        }
+        catch
+        {
+            copied = false;
+        }
+
+        var url = "https://github.com/Bars2282016/BarsTune/issues/new?labels=bug" +
+                  "&title=" + Uri.EscapeDataString($"BarsTune {AppVersion}: ") +
+                  "&body=" + Uri.EscapeDataString(body);
+
+        try
+        {
+            Process.Start(new ProcessStartInfo(url) { UseShellExecute = true });
+            SetStatus(copied
+                ? "Открываю GitHub — сведения о системе уже в буфере обмена"
+                : "Открываю GitHub");
+        }
+        catch (Exception ex)
+        {
+            MessageBox.Show(this,
+                "Не удалось открыть браузер. Сведения о системе " +
+                (copied ? "скопированы в буфер обмена." : "скопировать не удалось.") +
+                "\n\n" + ex.Message,
+                "BarsTune", MessageBoxButton.OK, MessageBoxImage.Warning);
+        }
+    }
 
     private void OpenLogs_Click(object sender, RoutedEventArgs e)
     {

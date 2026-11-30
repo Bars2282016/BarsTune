@@ -457,6 +457,12 @@ public sealed class DiagnosticsService
     [return: MarshalAs(UnmanagedType.Bool)]
     private static extern bool GetSystemPowerStatus(out SystemPowerStatus status);
 
+    /// <summary>Короткое описание Windows для отчётов и обращений.</summary>
+    public static string WindowsName => GetWindowsName();
+
+    /// <summary>Есть ли в системе аккумулятор (ноутбук).</summary>
+    public static bool HasBattery() => GetBattery().Present;
+
     /// <summary>
     /// ProductName в реестре на Windows 11 до сих пор «Windows 10», поэтому версию
     /// определяем по номеру сборки (22000+ — Windows 11).
