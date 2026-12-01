@@ -79,7 +79,8 @@ public sealed class UpdateService
     private static HttpClient CreateClient()
     {
         var client = new HttpClient { Timeout = TimeSpan.FromSeconds(8) };
-        client.DefaultRequestHeaders.UserAgent.ParseAdd("BarsTune/0.2.1");
+        client.DefaultRequestHeaders.UserAgent.ParseAdd(
+            "BarsTune/" + (typeof(UpdateService).Assembly.GetName().Version?.ToString(3) ?? "1.0"));
         client.DefaultRequestHeaders.Accept.ParseAdd("application/vnd.github+json");
         return client;
     }

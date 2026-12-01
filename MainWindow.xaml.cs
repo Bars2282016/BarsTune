@@ -1,4 +1,4 @@
-using System.Collections.ObjectModel;
+﻿using System.Collections.ObjectModel;
 using System.ComponentModel;
 using System.Diagnostics;
 using System.IO;
@@ -59,6 +59,7 @@ public partial class MainWindow : Window
         BackupsList.ItemsSource = _backups;
         RefreshBackups();
         UpdateGlobalProgress();
+        RefreshModeButtons();
 
         ModeMaxWarningText.Text = DiagnosticsService.HasBattery()
             ? "Максимальный режим отключает энергосбережение. На ноутбуке это повышает нагрев корпуса и заметно сокращает время работы от батареи."
@@ -336,6 +337,33 @@ public partial class MainWindow : Window
         RevertTweaksButton.IsEnabled = enabled;
     }
 
+    /// <summary>«Применить» активна, только если у выбранного режима есть
+    /// неприменённые твики. После применения кнопка гаснет и подписывается
+    /// «Уже применено», поэтому один и тот же режим нельзя включить дважды.</summary>
+    private void RefreshModeButtons()
+    {
+        if (ApplyModeButton is null || ModeRevertButton is null)
+            return;
+
+        var mode = TweakModes.Get(_modeId);
+        var selected = SelectModeTweaks(mode);
+        var applied = selected.Count(t => _tweakService.IsApplied(t.Tweak.Id));
+        var pending = selected.Count - applied;
+
+        if (_tweaksBusy)
+        {
+            ApplyModeButton.IsEnabled = false;
+            ModeRevertButton.IsEnabled = false;
+            return;
+        }
+
+        ApplyModeButton.IsEnabled = pending > 0;
+        ApplyModeButton.Content = selected.Count > 0 && pending == 0
+            ? "Уже применено"
+            : "Применить";
+        ModeRevertButton.IsEnabled = applied > 0;
+    }
+
     private void Window_Closing(object? sender, CancelEventArgs e)
     {
         if (!IsBusy)
@@ -391,6 +419,7 @@ public partial class MainWindow : Window
                 ModeStatus.Text = "";
             if (ModeMaxWarning is not null)
                 ModeMaxWarning.Visibility = id == "max" ? Visibility.Visible : Visibility.Collapsed;
+            RefreshModeButtons();
         }
     }
 
@@ -399,6 +428,9 @@ public partial class MainWindow : Window
 
     private async void ApplyMode_Click(object sender, RoutedEventArgs e)
     {
+        if (_tweaksBusy)
+            return;
+
         var mode = TweakModes.Get(_modeId);
         var selected = SelectModeTweaks(mode);
 
@@ -512,12 +544,16 @@ public partial class MainWindow : Window
         {
             _tweaksBusy = false;
             SetTweakButtonsEnabled(true);
+            RefreshModeButtons();
             HideProgress();
         }
     }
 
     private async void ModeRevert_Click(object sender, RoutedEventArgs e)
     {
+        if (_tweaksBusy)
+            return;
+
         var mode = TweakModes.Get(_modeId);
         var selected = SelectModeTweaks(mode);
 
@@ -591,6 +627,7 @@ public partial class MainWindow : Window
         {
             _tweaksBusy = false;
             SetTweakButtonsEnabled(true);
+            RefreshModeButtons();
             HideProgress();
         }
     }
@@ -774,6 +811,7 @@ public partial class MainWindow : Window
         {
             _tweaksBusy = false;
             SetTweakButtonsEnabled(true);
+            RefreshModeButtons();
             HideProgress();
         }
     }
@@ -864,6 +902,7 @@ public partial class MainWindow : Window
         {
             _tweaksBusy = false;
             SetTweakButtonsEnabled(true);
+            RefreshModeButtons();
             HideProgress();
         }
     }
@@ -935,6 +974,7 @@ public partial class MainWindow : Window
         {
             _tweaksBusy = false;
             SetTweakButtonsEnabled(true);
+            RefreshModeButtons();
             HideProgress();
         }
     }
@@ -1340,7 +1380,7 @@ public partial class MainWindow : Window
     // ---------- Помощь ----------
 
     private static string AppVersion =>
-        typeof(MainWindow).Assembly.GetName().Version?.ToString(3) ?? "0.2.1";
+        typeof(MainWindow).Assembly.GetName().Version?.ToString(3) ?? "0.2.2";
 
     private void ReportProblem_Click(object sender, RoutedEventArgs e)
     {
