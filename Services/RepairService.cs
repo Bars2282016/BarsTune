@@ -117,7 +117,7 @@ public sealed class RepairService
             // без прав администратора ограничение снять нельзя — пробуем как есть
         }
 
-        var before = LastRestorePointMarker();
+        var beforeSequence = LastRestorePointSequence();
         var safe = description.Replace("'", "''");
         var script =
             "$ErrorActionPreference = 'Continue'; " +
@@ -133,19 +133,19 @@ public sealed class RepairService
                 ct);
 
             // Checkpoint-Computer иногда возвращается раньше, чем WMI успевает
-            // показать новую точку, поэтому проверяем с небольшими паузами.
-            string after = before;
+            // показать новую точку. Ищем именно свою точку по описанию: чужая
+            // точка, созданная в этот же момент, не должна давать ложный успех.
+            var created = false;
             for (var attempt = 0; attempt < 4; attempt++)
             {
-                after = LastRestorePointMarker();
-                if (!string.IsNullOrEmpty(after) && after != before)
+                created = RestorePointExistsAfter(beforeSequence, description);
+                if (created)
                     break;
 
                 if (attempt < 3)
                     await Task.Delay(1000, ct);
             }
 
-            var created = !string.IsNullOrEmpty(after) && after != before;
             var message = created
                 ? "Точка восстановления создана."
                 : "Точка восстановления не создана — защита системы выключена или Windows отклонил создание точки.";
@@ -177,18 +177,43 @@ public sealed class RepairService
         }
     }
 
-    /// <summary>Отпечаток последней точки: номер, время и описание.</summary>
-    private static string LastRestorePointMarker()
+    /// <summary>Номер последней точки до операции (0 — точек нет или нет прав).</summary>
+    private static int LastRestorePointSequence()
     {
         var script =
             "try { $p = Get-ComputerRestorePoint -ErrorAction Stop | Sort-Object SequenceNumber | Select-Object -Last 1; " +
-            "if ($p) { '{0}|{1}|{2}' -f $p.SequenceNumber, $p.CreationTime, $p.Description } } catch { }";
+            "if ($p) { $p.SequenceNumber } } catch { }";
 
-        var (_, output) = RunCapture(
+        var (code, output) = RunCapture(
             "powershell.exe",
             $"-NoProfile -ExecutionPolicy Bypass -Command \"{script}\"");
 
-        return output.Trim();
+        return code == 0 && int.TryParse(output.Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out var sequence)
+            ? sequence
+            : 0;
+    }
+
+    /// <summary>
+    /// Появилась ли наша точка: номер больше прежнего и описание совпадает.
+    /// Проверка только по «стало больше» дала бы ложный успех, если точку
+    /// в этот момент создала Windows или программа резервного копирования.
+    /// </summary>
+    private static bool RestorePointExistsAfter(int beforeSequence, string description)
+    {
+        var encoded = Convert.ToBase64String(Encoding.UTF8.GetBytes(description));
+        var script =
+            "try { " +
+            $"$name = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('{encoded}')); " +
+            $"$p = Get-ComputerRestorePoint -ErrorAction Stop | Where-Object {{ $_.SequenceNumber -gt {beforeSequence} -and $_.Description -eq $name }} | " +
+            "Sort-Object SequenceNumber | Select-Object -Last 1; " +
+            "if ($p) { 'yes' } else { 'no' } " +
+            "} catch { 'no' }";
+
+        var (code, output) = RunCapture(
+            "powershell.exe",
+            $"-NoProfile -ExecutionPolicy Bypass -Command \"{script}\"");
+
+        return code == 0 && string.Equals(output.Trim(), "yes", StringComparison.OrdinalIgnoreCase);
     }
 
     private static (int Code, string Output) RunCapture(string fileName, string arguments)

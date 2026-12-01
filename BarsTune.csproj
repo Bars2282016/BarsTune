@@ -1,4 +1,4 @@
-<Project Sdk="Microsoft.NET.Sdk">
+﻿<Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
     <OutputType>WinExe</OutputType>
@@ -10,7 +10,7 @@
     <RootNamespace>BarsTune</RootNamespace>
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <ApplicationIcon>Assets\app.ico</ApplicationIcon>
-    <Version>0.2.0</Version>
+    <Version>0.2.1</Version>
     <Authors>BarsTune</Authors>
     <Product>BarsTune</Product>
     <Description>Оптимизация и обслуживание Windows</Description>
@@ -22,6 +22,10 @@
     <Page Remove="tests\**" />
     <EmbeddedResource Remove="tests\**" />
     <Resource Remove="tests\**" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="BarsTune.Tests" />
   </ItemGroup>
 
   <ItemGroup>

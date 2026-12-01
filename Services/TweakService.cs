@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Globalization;
 using System.IO;
+using System.Security;
 using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
@@ -275,13 +276,22 @@ public sealed class TweakService
 
         if (action.Delete)
         {
-            using var key = baseKey.OpenSubKey(subKey, writable: true);
-            key?.DeleteValue(valueName, throwOnMissingValue: false);
+            using var key = OpenKey(baseKey, subKey, action.Path);
+            if (key is not null)
+            {
+                try
+                {
+                    key.DeleteValue(valueName, throwOnMissingValue: false);
+                }
+                catch (Exception ex)
+                {
+                    throw RegistryFailure("удалить значение", action.Path, valueName, ex);
+                }
+            }
             return;
         }
 
-        using var target = baseKey.CreateSubKey(subKey, writable: true)
-            ?? throw new InvalidOperationException($"Не удалось открыть ключ {action.Path}");
+        using var target = OpenOrCreateKey(baseKey, subKey, action.Path);
 
         if (!isRevert)
         {
@@ -315,7 +325,7 @@ public sealed class TweakService
 
         var kind = ParseKind(action.Kind);
         var value = ParseValue(action.Kind, action.Value);
-        target.SetValue(valueName, value, kind);
+        SetRegistryValue(target, valueName, value, kind, action.Path);
     }
 
     private void ApplyService(TweakAction action, string tweakId, bool isRevert, Action<string> log)
@@ -325,7 +335,8 @@ public sealed class TweakService
             throw new InvalidOperationException("Не указано имя службы.");
 
         using var baseKey = RegistryKey.OpenBaseKey(RegistryHive.LocalMachine, RegistryView.Registry64);
-        using var key = baseKey.OpenSubKey($@"SYSTEM\CurrentControlSet\Services\{service}", writable: true)
+        var keyPath = $@"HKLM\SYSTEM\CurrentControlSet\Services\{service}";
+        using var key = OpenKey(baseKey, $@"SYSTEM\CurrentControlSet\Services\{service}", keyPath)
             ?? throw new InvalidOperationException($"Служба «{service}» не найдена.");
 
         var oldStart = key.GetValue("Start") is int value ? value : (int?)null;
@@ -346,12 +357,12 @@ public sealed class TweakService
             }
 
             RunProcess("sc.exe", $"stop \"{service}\"", log, ignoreErrors: true);
-            key.SetValue("Start", StartToValue(action.Start), RegistryValueKind.DWord);
+            SetRegistryValue(key, "Start", StartToValue(action.Start), RegistryValueKind.DWord, keyPath);
         }
         else
         {
             var target = oldStart ?? StartToValue(action.Start);
-            key.SetValue("Start", target, RegistryValueKind.DWord);
+            SetRegistryValue(key, "Start", target, RegistryValueKind.DWord, keyPath);
             if (target <= 3)
                 RunProcess("sc.exe", $"start \"{service}\"", log, ignoreErrors: true);
         }
@@ -489,17 +500,23 @@ public sealed class TweakService
             {
                 var (root, subKey) = SplitRegistryPath(entry.Path);
                 using var baseKey = RegistryKey.OpenBaseKey(root, RegistryView.Registry64);
-                using var key = baseKey.CreateSubKey(subKey, writable: true)
-                    ?? throw new InvalidOperationException($"Не удалось открыть ключ {entry.Path}");
+                using var key = OpenOrCreateKey(baseKey, subKey, entry.Path);
 
                 if (entry.Existed)
                 {
                     var kind = ParseKind(entry.Kind);
-                    key.SetValue(entry.Name, ParseValue(entry.Kind, entry.OldValue), kind);
+                    SetRegistryValue(key, entry.Name, ParseValue(entry.Kind, entry.OldValue), kind, entry.Path);
                 }
                 else
                 {
-                    key.DeleteValue(entry.Name, throwOnMissingValue: false);
+                    try
+                    {
+                        key.DeleteValue(entry.Name, throwOnMissingValue: false);
+                    }
+                    catch (Exception ex)
+                    {
+                        throw RegistryFailure("удалить значение", entry.Path, entry.Name, ex);
+                    }
                 }
                 break;
             }
@@ -510,10 +527,11 @@ public sealed class TweakService
                     break;
 
                 using var baseKey = RegistryKey.OpenBaseKey(RegistryHive.LocalMachine, RegistryView.Registry64);
-                using var key = baseKey.OpenSubKey($@"SYSTEM\CurrentControlSet\Services\{entry.Service}", writable: true);
+                var keyPath = $@"HKLM\SYSTEM\CurrentControlSet\Services\{entry.Service}";
+                using var key = OpenKey(baseKey, $@"SYSTEM\CurrentControlSet\Services\{entry.Service}", keyPath);
                 if (key is null) break;
 
-                key.SetValue("Start", entry.OldStart.Value, RegistryValueKind.DWord);
+                SetRegistryValue(key, "Start", entry.OldStart.Value, RegistryValueKind.DWord, keyPath);
                 if (entry.OldStart.Value <= 3)
                     RunProcess("sc.exe", $"start \"{entry.Service}\"", _ => { }, ignoreErrors: true);
                 break;
@@ -526,6 +544,72 @@ public sealed class TweakService
                 break;
             }
         }
+    }
+
+    /// <summary>Открывает существующий ключ для записи; отказ доступа и другие
+    /// системные ошибки превращаются в понятный текст, а не всплывают наружу.</summary>
+    private static RegistryKey? OpenKey(RegistryKey baseKey, string subKey, string path)
+    {
+        try
+        {
+            return baseKey.OpenSubKey(subKey, writable: true);
+        }
+        catch (Exception ex)
+        {
+            throw RegistryFailure("открыть ключ", path, null, ex);
+        }
+    }
+
+    /// <summary>Создаёт ключ (или открывает существующий) с той же обработкой ошибок.</summary>
+    private static RegistryKey OpenOrCreateKey(RegistryKey baseKey, string subKey, string path)
+    {
+        RegistryKey? key;
+        try
+        {
+            key = baseKey.CreateSubKey(subKey, writable: true);
+        }
+        catch (Exception ex)
+        {
+            throw RegistryFailure("открыть ключ", path, null, ex);
+        }
+
+        return key ?? throw new InvalidOperationException($"Не удалось открыть ключ {path}.");
+    }
+
+    private static void SetRegistryValue(
+        RegistryKey key, string valueName, object value, RegistryValueKind kind, string path)
+    {
+        try
+        {
+            key.SetValue(valueName, value, kind);
+        }
+        catch (Exception ex)
+        {
+            throw RegistryFailure("записать значение", path, valueName, ex);
+        }
+    }
+
+    /// <summary>Понятная ошибка вместо сырого исключения Windows: что именно
+    /// не удалось, где и что с этим делать.</summary>
+    internal static InvalidOperationException RegistryFailure(
+        string action, string path, string? valueName, Exception ex)
+    {
+        var target = string.IsNullOrWhiteSpace(valueName)
+            ? path
+            : $"{path} → «{valueName}»";
+
+        var reason = ex switch
+        {
+            UnauthorizedAccessException or SecurityException =>
+                "Нужны права администратора или ключ защищён системой.",
+            IOException =>
+                "Ключ занят другим процессом — закройте его и повторите.",
+            ArgumentException =>
+                "Недопустимое имя значения или путь реестра.",
+            _ => ex.Message
+        };
+
+        return new InvalidOperationException($"Не удалось {action}: {target}. {reason}", ex);
     }
 
     private bool HasJournalEntry(string tweakId, string type, string? path, string? name, string? service)

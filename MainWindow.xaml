@@ -1,4 +1,4 @@
-<Window x:Class="BarsTune.MainWindow"
+﻿<Window x:Class="BarsTune.MainWindow"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         Title="BarsTune" Height="860" Width="1280" MinHeight="720" MinWidth="1080"
@@ -37,7 +37,7 @@
                                        TextWrapping="Wrap" />
                         </StackPanel>
                     </Border>
-                    <TextBlock Text="BarsTune 0.2.0" FontSize="10.5" Foreground="#44536B" Margin="4,0,0,0" />
+                    <TextBlock Text="BarsTune 0.2.1" FontSize="10.5" Foreground="#44536B" Margin="4,0,0,0" />
                 </StackPanel>
 
                 <StackPanel Margin="14,0">
@@ -111,8 +111,9 @@
                 <RowDefinition Height="Auto" />
             </Grid.RowDefinitions>
 
-            <!-- Баннер защиты системы -->
-            <Border x:Name="ProtectionBanner" Grid.Row="0" Margin="30,16,30,0"
+            <StackPanel Grid.Row="0">
+                <!-- Баннер защиты системы -->
+                <Border x:Name="ProtectionBanner" Margin="30,16,30,0"
                     Background="#FFF7ED" BorderBrush="#FCD34D" BorderThickness="1"
                     CornerRadius="12" Padding="14,12" Visibility="Collapsed">
                 <Grid>
@@ -144,6 +145,41 @@
                     </StackPanel>
                 </Grid>
             </Border>
+
+                <!-- Баннер обновления -->
+                <Border x:Name="UpdateBanner" Margin="30,16,30,0"
+                        Background="#EFF6FF" BorderBrush="#BFDBFE" BorderThickness="1"
+                        CornerRadius="12" Padding="14,12" Visibility="Collapsed">
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+
+                        <Border Width="34" Height="34" CornerRadius="10" Background="#DBEAFE"
+                                VerticalAlignment="Center">
+                            <TextBlock Text="&#xE895;" FontFamily="Segoe MDL2 Assets" FontSize="16"
+                                       Foreground="#1D4ED8" HorizontalAlignment="Center"
+                                       VerticalAlignment="Center" />
+                        </Border>
+
+                        <StackPanel Grid.Column="1" Margin="12,0,16,0" VerticalAlignment="Center">
+                            <TextBlock x:Name="UpdateTitle" FontSize="13.5" FontWeight="SemiBold"
+                                       Foreground="#1E40AF" />
+                            <TextBlock x:Name="UpdateText" FontSize="12" Foreground="#1D4ED8"
+                                       TextWrapping="Wrap" Margin="0,3,0,0" />
+                        </StackPanel>
+
+                        <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
+                            <Button Content="Открыть релиз" Style="{StaticResource PrimaryButton}"
+                                    Click="OpenUpdate_Click" />
+                            <Button Content="Скрыть" Style="{StaticResource GhostButton}"
+                                    Margin="8,0,0,0" Click="HideUpdateBanner_Click" />
+                        </StackPanel>
+                    </Grid>
+                </Border>
+            </StackPanel>
 
             <Grid x:Name="Pages" Grid.Row="1" Margin="30,24,30,0">
 
@@ -763,7 +799,7 @@
                                         <TextBlock Text="&#xE946;" Style="{StaticResource Glyph}" />
                                     </Border>
                                     <StackPanel Margin="13,0,0,0" VerticalAlignment="Center">
-                                        <TextBlock Text="BarsTune 0.2.0" Style="{StaticResource SectionTitle}" />
+                                        <TextBlock Text="BarsTune 0.2.1" Style="{StaticResource SectionTitle}" />
                                         <TextBlock Text="Открытая утилита без телеметрии и подписок."
                                                    Style="{StaticResource SectionHint}" />
                                     </StackPanel>
@@ -788,10 +824,12 @@
                                         <TextBlock Text="Сообщить о проблеме" FontWeight="SemiBold" />
                                         <TextBlock TextWrapping="Wrap" Foreground="{StaticResource TextMuted}"
                                                    Margin="0,4,0,0"
-                                                   Text="Откроет новое обращение на GitHub. Версия Windows и список применённых твиков подставятся автоматически и скопируются в буфер обмена — останется описать, что случилось." />
+                                                   Text="Откроет новое обращение на GitHub и скопирует сведения о системе. Нет аккаунта GitHub? Текст уже будет в буфере — вставьте его в письмо или мессенджер." />
                                         <WrapPanel Margin="0,10,0,0">
                                             <Button Content="Сообщить о проблеме" Style="{StaticResource PrimaryButton}"
-                                                    Margin="0,0,8,0" Click="ReportProblem_Click" />
+                                                    Margin="0,0,8,8" Click="ReportProblem_Click" />
+                                            <Button Content="Скопировать сведения" Style="{StaticResource GhostButton}"
+                                                    Margin="0,0,8,8" Click="CopySupportInfo_Click" />
                                         </WrapPanel>
                                     </StackPanel>
                                 </Border>

@@ -36,14 +36,20 @@ public sealed class SystemProtectionService
         if (storageCode < 0)
             return SystemProtectionStatus.Unknown;
 
-        // vssadmin возвращает 0, когда для тома настроено теневое хранилище
-        // (то есть защита включена), и 1, когда хранилища нет.
-        var enabled = storageCode == 0 && !string.IsNullOrWhiteSpace(storageOutput);
-
         var points = CountRestorePoints();
 
+        // Если защита явно выключена настройкой, старое теневое хранилище
+        // (например, от программы резервного копирования) не должно выглядеть
+        // как включённая защита системы.
+        var disabledBySettings = IsDisabledBySettings();
+
+        // vssadmin возвращает 0, когда для тома настроено теневое хранилище.
+        var enabled = !disabledBySettings
+                      && storageCode == 0
+                      && !string.IsNullOrWhiteSpace(storageOutput);
+
         // Наличие точек — достаточное доказательство, что защита работала.
-        if (points > 0)
+        if (!disabledBySettings && points > 0)
             enabled = true;
 
         return new SystemProtectionStatus(
@@ -94,6 +100,30 @@ public sealed class SystemProtectionService
         return code == 0 && int.TryParse(output.Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out var count)
             ? count
             : 0;
+    }
+
+    /// <summary>DisableSR=1 или RPSessionInterval=0 — защита выключена настройкой.</summary>
+    private static bool IsDisabledBySettings()
+    {
+        try
+        {
+            using var key = Microsoft.Win32.Registry.LocalMachine.OpenSubKey(
+                @"SOFTWARE\Microsoft\Windows NT\CurrentVersion\SystemRestore");
+            if (key is null)
+                return false;
+
+            if (key.GetValue("DisableSR") is int disabled && disabled != 0)
+                return true;
+
+            if (key.GetValue("RPSessionInterval") is int interval && interval == 0)
+                return true;
+        }
+        catch
+        {
+            // не смогли прочитать — не считаем выключенной
+        }
+
+        return false;
     }
 
     private static (int Code, string Output) RunCapture(string fileName, string arguments)

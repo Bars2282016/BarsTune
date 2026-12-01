@@ -21,6 +21,7 @@ public partial class MainWindow : Window
     private readonly RepairService _repairService = new();
     private readonly BackupService _backupService = new();
     private readonly SystemProtectionService _protectionService = new();
+    private readonly UpdateService _updateService = new();
 
     private string _modeId = "light";
     private bool _tweaksBusy;
@@ -40,6 +41,8 @@ public partial class MainWindow : Window
     private DateTime _lastCleanupAnalysis = DateTime.MinValue;
     private SystemProtectionStatus? _protectionStatus;
     private bool _protectionBannerHidden;
+    private bool _protectionBusy;
+    private string? _updateUrl;
 
     public MainWindow()
     {
@@ -67,8 +70,43 @@ public partial class MainWindow : Window
     private async void Window_Loaded(object sender, RoutedEventArgs e)
     {
         _ = CheckProtectionAsync();
+        _ = CheckUpdatesAsync();
         await RefreshInstalledProgramsAsync();
     }
+
+    // ---------- Проверка обновлений ----------
+
+    private async Task CheckUpdatesAsync()
+    {
+        var update = await _updateService.GetLatestAsync(AppVersion);
+        if (update is null)
+            return;
+
+        _updateUrl = update.Url;
+        UpdateTitle.Text = $"Доступна BarsTune {update.Version}";
+        UpdateText.Text =
+            $"У вас установлена {AppVersion}. Новая версия лежит на GitHub — скачайте её вручную, " +
+            "автоматической загрузки нет.";
+        UpdateBanner.Visibility = Visibility.Visible;
+    }
+
+    private void OpenUpdate_Click(object sender, RoutedEventArgs e)
+    {
+        if (string.IsNullOrWhiteSpace(_updateUrl))
+            return;
+
+        try
+        {
+            Process.Start(new ProcessStartInfo(_updateUrl) { UseShellExecute = true });
+        }
+        catch (Exception ex)
+        {
+            MessageBox.Show(this, ex.Message, "BarsTune", MessageBoxButton.OK, MessageBoxImage.Warning);
+        }
+    }
+
+    private void HideUpdateBanner_Click(object sender, RoutedEventArgs e)
+        => UpdateBanner.Visibility = Visibility.Collapsed;
 
     // ---------- Защита системы ----------
 
@@ -163,9 +201,13 @@ public partial class MainWindow : Window
 
     private async void ProtectionAction_Click(object sender, RoutedEventArgs e)
     {
+        if (_protectionBusy)
+            return;
+
         var action = (sender as FrameworkElement)?.Tag as string ?? "check";
         var button = sender as Button;
 
+        _protectionBusy = true;
         if (button is not null)
             button.IsEnabled = false;
 
@@ -219,6 +261,7 @@ public partial class MainWindow : Window
         }
         finally
         {
+            _protectionBusy = false;
             if (button is not null)
                 button.IsEnabled = true;
 
@@ -1297,19 +1340,11 @@ public partial class MainWindow : Window
     // ---------- Помощь ----------
 
     private static string AppVersion =>
-        typeof(MainWindow).Assembly.GetName().Version?.ToString(3) ?? "0.2.0";
+        typeof(MainWindow).Assembly.GetName().Version?.ToString(3) ?? "0.2.1";
 
     private void ReportProblem_Click(object sender, RoutedEventArgs e)
     {
-        var body = SupportReport.Build(
-            AppVersion,
-            DiagnosticsService.WindowsName,
-            RuntimeInformation.OSArchitecture.ToString(),
-            RuntimeInformation.FrameworkDescription,
-            DiagnosticsService.IsAdministrator(),
-            DiagnosticsService.HasBattery(),
-            _tweakService.AppliedTweaks(),
-            File.Exists(_tweakService.JournalPath));
+        var body = BuildSupportBody();
 
         var copied = true;
         try
@@ -1329,18 +1364,46 @@ public partial class MainWindow : Window
         {
             Process.Start(new ProcessStartInfo(url) { UseShellExecute = true });
             SetStatus(copied
-                ? "Открываю GitHub — сведения о системе уже в буфере обмена"
+                ? "Открываю GitHub — текст уже в буфере, вставьте куда удобно"
                 : "Открываю GitHub");
         }
         catch (Exception ex)
         {
             MessageBox.Show(this,
                 "Не удалось открыть браузер. Сведения о системе " +
-                (copied ? "скопированы в буфер обмена." : "скопировать не удалось.") +
+                (copied ? "скопированы в буфер обмена — вставьте их в письмо или мессенджер." : "скопировать не удалось.") +
                 "\n\n" + ex.Message,
                 "BarsTune", MessageBoxButton.OK, MessageBoxImage.Warning);
         }
     }
+
+    private void CopySupportInfo_Click(object sender, RoutedEventArgs e)
+    {
+        try
+        {
+            Clipboard.SetText(BuildSupportBody());
+            MessageBox.Show(this,
+                "Сведения скопированы. Вставьте их в письмо, мессенджер или обращение на GitHub.",
+                "BarsTune", MessageBoxButton.OK, MessageBoxImage.Information);
+        }
+        catch (Exception ex)
+        {
+            MessageBox.Show(this,
+                "Не удалось скопировать сведения: " + ex.Message,
+                "BarsTune", MessageBoxButton.OK, MessageBoxImage.Warning);
+        }
+    }
+
+    private string BuildSupportBody() =>
+        SupportReport.Build(
+            AppVersion,
+            DiagnosticsService.WindowsName,
+            RuntimeInformation.OSArchitecture.ToString(),
+            RuntimeInformation.FrameworkDescription,
+            DiagnosticsService.IsAdministrator(),
+            DiagnosticsService.HasBattery(),
+            _tweakService.AppliedTweaks(),
+            File.Exists(_tweakService.JournalPath));
 
     private void OpenLogs_Click(object sender, RoutedEventArgs e)
     {
