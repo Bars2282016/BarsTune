@@ -10,6 +10,21 @@ public sealed record TweakMode(
     public int Count => TweakIds.Count;
 }
 
+/// <summary>Счётчики режима: применено, не применилось и осталось.
+/// Упавший твик не считается ожидающим, иначе кнопка «Применить» предлагала
+/// бы вечно повторять одну и ту же ошибку.</summary>
+public readonly record struct ModeCounts(int Total, int Applied, int Failed, int Pending)
+{
+    public bool CanApply => Pending > 0;
+    public bool CanRevert => Applied > 0;
+
+    public string ApplyLabel => Pending > 0
+        ? "Применить"
+        : Failed > 0
+            ? $"{Failed} из {Total} не применилось"
+            : "Уже применено";
+}
+
 public static class TweakModes
 {
     public static readonly TweakMode Light = new(
@@ -61,4 +76,28 @@ public static class TweakModes
 
     public static TweakMode Get(string? id) =>
         All.FirstOrDefault(m => string.Equals(m.Id, id, StringComparison.OrdinalIgnoreCase)) ?? Light;
+
+    /// <summary>Считает состояние режима по применённым и упавшим твикам.</summary>
+    public static ModeCounts Count(
+        TweakMode mode,
+        IReadOnlySet<string> applied,
+        IReadOnlySet<string> failed)
+    {
+        var appliedCount = 0;
+        var failedCount = 0;
+
+        foreach (var id in mode.TweakIds)
+        {
+            if (applied.Contains(id))
+                appliedCount++;
+            else if (failed.Contains(id))
+                failedCount++;
+        }
+
+        return new ModeCounts(
+            mode.TweakIds.Count,
+            appliedCount,
+            failedCount,
+            mode.TweakIds.Count - appliedCount - failedCount);
+    }
 }

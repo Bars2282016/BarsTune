@@ -37,7 +37,7 @@
                                        TextWrapping="Wrap" />
                         </StackPanel>
                     </Border>
-                    <TextBlock Text="BarsTune 0.2.2" FontSize="10.5" Foreground="#44536B" Margin="4,0,0,0" />
+                    <TextBlock Text="BarsTune 0.2.3" FontSize="10.5" Foreground="#44536B" Margin="4,0,0,0" />
                 </StackPanel>
 
                 <StackPanel Margin="14,0">
@@ -799,7 +799,7 @@
                                         <TextBlock Text="&#xE946;" Style="{StaticResource Glyph}" />
                                     </Border>
                                     <StackPanel Margin="13,0,0,0" VerticalAlignment="Center">
-                                        <TextBlock Text="BarsTune 0.2.2" Style="{StaticResource SectionTitle}" />
+                                        <TextBlock Text="BarsTune 0.2.3" Style="{StaticResource SectionTitle}" />
                                         <TextBlock Text="Открытая утилита без телеметрии и подписок."
                                                    Style="{StaticResource SectionHint}" />
                                     </StackPanel>

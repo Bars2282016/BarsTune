@@ -23,6 +23,7 @@ public partial class MainWindow : Window
     private readonly SystemProtectionService _protectionService = new();
     private readonly UpdateService _updateService = new();
 
+    private readonly HashSet<string> _failedTweaks = new(StringComparer.OrdinalIgnoreCase);
     private string _modeId = "light";
     private bool _tweaksBusy;
     private bool _repairBusy;
@@ -346,9 +347,10 @@ public partial class MainWindow : Window
             return;
 
         var mode = TweakModes.Get(_modeId);
-        var selected = SelectModeTweaks(mode);
-        var applied = selected.Count(t => _tweakService.IsApplied(t.Tweak.Id));
-        var pending = selected.Count - applied;
+        var applied = mode.TweakIds
+            .Where(_tweakService.IsApplied)
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var counts = TweakModes.Count(mode, applied, _failedTweaks);
 
         if (_tweaksBusy)
         {
@@ -357,11 +359,9 @@ public partial class MainWindow : Window
             return;
         }
 
-        ApplyModeButton.IsEnabled = pending > 0;
-        ApplyModeButton.Content = selected.Count > 0 && pending == 0
-            ? "Уже применено"
-            : "Применить";
-        ModeRevertButton.IsEnabled = applied > 0;
+        ApplyModeButton.IsEnabled = counts.CanApply;
+        ApplyModeButton.Content = counts.ApplyLabel;
+        ModeRevertButton.IsEnabled = counts.CanRevert;
     }
 
     private void Window_Closing(object? sender, CancelEventArgs e)
@@ -441,21 +441,39 @@ public partial class MainWindow : Window
             return;
         }
 
-        var pending = selected.Where(t => !_tweakService.IsApplied(t.Tweak.Id)).ToList();
-        var alreadyApplied = selected.Count - pending.Count;
+        var appliedBefore = selected.Count(t => _tweakService.IsApplied(t.Tweak.Id));
+        var pending = selected
+            .Where(t => !_tweakService.IsApplied(t.Tweak.Id) && !_failedTweaks.Contains(t.Tweak.Id))
+            .ToList();
+        var failedBefore = selected.Count - appliedBefore - pending.Count;
 
         if (pending.Count == 0)
         {
+            if (failedBefore > 0)
+            {
+                ModeStatus.Text =
+                    $"Режим «{mode.Name}»: {failedBefore} из {selected.Count} не применилось";
+                MessageBox.Show(this,
+                    $"Режим «{mode.Name}»: {failedBefore} из {selected.Count} твиков не применилось.\n\n" +
+                    "Повторное применение режима их не исправит. Отметьте нужный твик в списке " +
+                    "и нажмите «Применить выбранные», чтобы попробовать ещё раз.",
+                    "BarsTune", MessageBoxButton.OK, MessageBoxImage.Warning);
+                return;
+            }
+
             ModeStatus.Text = $"Режим «{mode.Name}» уже применён — повторять нечего";
             MessageBox.Show(this,
-                $"Все твики режима «{mode.Name}» уже применены ({alreadyApplied}) — повторять нечего.\n\n" +
+                $"Все твики режима «{mode.Name}» уже применены ({appliedBefore}) — повторять нечего.\n\n" +
                 "Чтобы применить заново, сначала нажмите «Откатить».",
                 "BarsTune", MessageBoxButton.OK, MessageBoxImage.Information);
             return;
         }
 
-        var alreadyLine = alreadyApplied > 0
-            ? $"\nУже применено ранее: {alreadyApplied} — их пропущу."
+        var alreadyLine = appliedBefore > 0
+            ? $"\nУже применено ранее: {appliedBefore} — их пропущу."
+            : "";
+        var failedLine = failedBefore > 0
+            ? $"\nНе применилось ранее: {failedBefore} — их пропущу, повторите вручную."
             : "";
 
         var irreversible = pending
@@ -476,7 +494,7 @@ public partial class MainWindow : Window
         var answer = MessageBox.Show(this,
             $"Применить режим «{mode.Name}»?\n\n" +
             $"{mode.Description}\n\n" +
-            $"Будет применено: {pending.Count} из {selected.Count}.{alreadyLine}{irreversibleLine}" +
+            $"Будет применено: {pending.Count} из {selected.Count}.{alreadyLine}{failedLine}{irreversibleLine}" +
             heatLine + protectionLine,
             "BarsTune", MessageBoxButton.YesNo, MessageBoxImage.Question);
 
@@ -527,13 +545,24 @@ public partial class MainWindow : Window
                 item.Status = done
                     ? (item.Tweak.Irreversible ? "применено — необратимо" : "применено")
                     : "не применено";
+
+                if (!pending.Contains(item))
+                    continue;
+
+                if (done)
+                    _failedTweaks.Remove(item.Tweak.Id);
+                else
+                    _failedTweaks.Add(item.Tweak.Id);
             }
 
-            var skippedText = alreadyApplied > 0 ? $", уже было: {alreadyApplied}" : "";
+            var failedTotal = failedBefore + pending.Count - result.Applied;
+            var skippedText = appliedBefore > 0 ? $", уже было: {appliedBefore}" : "";
+            var failedText = failedTotal > 0 ? $", не применилось: {failedTotal}" : "";
+            var verb = failedTotal > 0 ? "применён частично" : "применён";
             var restoreSuffix = restore.Created ? "" : " · точка восстановления не создана";
             ModeStatus.Text =
-                $"Режим «{mode.Name}»: {result.Applied} из {pending.Count}{skippedText} · копия в Документах\\BarsTune{restoreSuffix}";
-            SetStatus($"Режим «{mode.Name}» применён: {result.Applied} из {pending.Count}{skippedText}{restoreSuffix}");
+                $"Режим «{mode.Name}»: {result.Applied} из {pending.Count}{skippedText}{failedText} · копия в Документах\\BarsTune{restoreSuffix}";
+            SetStatus($"Режим «{mode.Name}» {verb}: {result.Applied} из {pending.Count}{skippedText}{failedText}{restoreSuffix}");
         }
         catch (Exception ex)
         {
@@ -592,6 +621,9 @@ public partial class MainWindow : Window
             .Where(t => _tweakService.IsApplied(t.Tweak.Id))
             .Select(t => t.Tweak.Id)
             .ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var modeIds = selected
+            .Select(t => t.Tweak.Id)
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
         var notAppliedCount = selected.Count - wasApplied.Count;
         var irreversibleCount = selected.Count(t => t.Tweak.Irreversible && wasApplied.Contains(t.Tweak.Id));
 
@@ -625,6 +657,7 @@ public partial class MainWindow : Window
         }
         finally
         {
+            _failedTweaks.RemoveWhere(modeIds.Contains);
             _tweaksBusy = false;
             SetTweakButtonsEnabled(true);
             RefreshModeButtons();
@@ -774,6 +807,10 @@ public partial class MainWindow : Window
         foreach (var item in checkedItems.Except(selected))
             item.Status = "уже применено";
 
+        var attempted = selected
+            .Select(t => t.Tweak.Id)
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+
         try
         {
             var tweaks = selected.Select(t => t.Tweak).ToList();
@@ -794,13 +831,23 @@ public partial class MainWindow : Window
                 item.Status = done
                     ? (item.Tweak.Irreversible ? "применено — необратимо" : "применено")
                     : "не применено";
+
                 if (done)
+                {
+                    _failedTweaks.Remove(item.Tweak.Id);
                     item.IsSelected = false;
+                }
+                else if (attempted.Contains(item.Tweak.Id))
+                {
+                    _failedTweaks.Add(item.Tweak.Id);
+                }
             }
 
+            var failedCount = selected.Count - result.Applied;
             var skippedText = alreadyApplied > 0 ? $", уже было: {alreadyApplied}" : "";
-            TweakStatus.Text = $"Применено: {result.Applied} из {selected.Count}{skippedText}";
-            SetStatus($"Твики применены: {result.Applied} из {selected.Count}{skippedText}");
+            var failedText = failedCount > 0 ? $", не применилось: {failedCount}" : "";
+            TweakStatus.Text = $"Применено: {result.Applied} из {selected.Count}{skippedText}{failedText}";
+            SetStatus($"Твики применены: {result.Applied} из {selected.Count}{skippedText}{failedText}");
         }
         catch (Exception ex)
         {
@@ -900,6 +947,7 @@ public partial class MainWindow : Window
         }
         finally
         {
+            _failedTweaks.RemoveWhere(wasApplied.Contains);
             _tweaksBusy = false;
             SetTweakButtonsEnabled(true);
             RefreshModeButtons();
@@ -972,6 +1020,7 @@ public partial class MainWindow : Window
         }
         finally
         {
+            _failedTweaks.Clear();
             _tweaksBusy = false;
             SetTweakButtonsEnabled(true);
             RefreshModeButtons();
@@ -1380,7 +1429,7 @@ public partial class MainWindow : Window
     // ---------- Помощь ----------
 
     private static string AppVersion =>
-        typeof(MainWindow).Assembly.GetName().Version?.ToString(3) ?? "0.2.2";
+        typeof(MainWindow).Assembly.GetName().Version?.ToString(3) ?? "0.2.3";
 
     private void ReportProblem_Click(object sender, RoutedEventArgs e)
     {
