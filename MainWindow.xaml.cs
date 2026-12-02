@@ -31,7 +31,19 @@ public partial class MainWindow : Window
     private bool _programsBusy;
     private bool _programsCheckBusy;
 
-    private bool IsBusy => _tweaksBusy || _repairBusy || _cleanupBusy || _programsBusy;
+    private bool IsBusy =>
+        _tweaksBusy || _repairBusy || _cleanupBusy || _programsBusy || _protectionBusy;
+
+    /// <summary>Не даёт запустить вторую операцию поверх текущей: иначе
+    /// очистка, восстановление и твики могут одновременно менять систему.</summary>
+    private bool RejectIfBusy()
+    {
+        if (!IsBusy)
+            return false;
+
+        SetStatus("Дождитесь завершения текущей операции");
+        return true;
+    }
 
     private readonly ObservableCollection<TweakItem> _tweaks = new();
     private readonly ObservableCollection<AppItem> _programs = new();
@@ -203,7 +215,7 @@ public partial class MainWindow : Window
 
     private async void ProtectionAction_Click(object sender, RoutedEventArgs e)
     {
-        if (_protectionBusy)
+        if (RejectIfBusy())
             return;
 
         var action = (sender as FrameworkElement)?.Tag as string ?? "check";
@@ -296,7 +308,7 @@ public partial class MainWindow : Window
         {
             var item = new TweakItem(tweak);
             if (_tweakService.IsApplied(tweak.Id))
-                item.Status = tweak.Irreversible ? "применено — необратимо" : "применено";
+                item.Status = AppliedStatus(tweak);
             _tweaks.Add(item);
         }
 
@@ -311,6 +323,9 @@ public partial class MainWindow : Window
 
     private int CountMode(TweakMode mode) =>
         _tweaks.Count(t => mode.TweakIds.Contains(t.Tweak.Id));
+
+    private static string AppliedStatus(Tweak tweak) =>
+        tweak.Irreversible ? "применено — необратимо" : "применено";
 
     private void LoadPrograms()
     {
@@ -336,6 +351,7 @@ public partial class MainWindow : Window
         ModeRevertButton.IsEnabled = enabled;
         ApplyTweaksButton.IsEnabled = enabled;
         RevertTweaksButton.IsEnabled = enabled;
+        RevertAllButton.IsEnabled = enabled;
     }
 
     /// <summary>«Применить» активна, только если у выбранного режима есть
@@ -343,7 +359,7 @@ public partial class MainWindow : Window
     /// «Уже применено», поэтому один и тот же режим нельзя включить дважды.</summary>
     private void RefreshModeButtons()
     {
-        if (ApplyModeButton is null || ModeRevertButton is null)
+        if (ApplyModeButton is null || ModeRevertButton is null || RevertAllButton is null)
             return;
 
         var mode = TweakModes.Get(_modeId);
@@ -352,16 +368,18 @@ public partial class MainWindow : Window
             .ToHashSet(StringComparer.OrdinalIgnoreCase);
         var counts = TweakModes.Count(mode, applied, _failedTweaks);
 
-        if (_tweaksBusy)
+        if (IsBusy)
         {
             ApplyModeButton.IsEnabled = false;
             ModeRevertButton.IsEnabled = false;
+            RevertAllButton.IsEnabled = false;
             return;
         }
 
         ApplyModeButton.IsEnabled = counts.CanApply;
         ApplyModeButton.Content = counts.ApplyLabel;
         ModeRevertButton.IsEnabled = counts.CanRevert;
+        RevertAllButton.IsEnabled = _tweaks.Any(t => _tweakService.HasRevertData(t.Tweak.Id));
     }
 
     private void Window_Closing(object? sender, CancelEventArgs e)
@@ -428,7 +446,7 @@ public partial class MainWindow : Window
 
     private async void ApplyMode_Click(object sender, RoutedEventArgs e)
     {
-        if (_tweaksBusy)
+        if (RejectIfBusy())
             return;
 
         var mode = TweakModes.Get(_modeId);
@@ -508,6 +526,7 @@ public partial class MainWindow : Window
         TweakLog.Clear();
         TweakLogPanel.Visibility = Visibility.Visible;
         ModeStatus.Text = "Создаю резервную копию...";
+        var applyStarted = false;
 
         try
         {
@@ -532,6 +551,7 @@ public partial class MainWindow : Window
                 ShowRestorePointFailure();
 
             ModeStatus.Text = "Применяю твики...";
+            applyStarted = true;
             var result = await Task.Run(() => _tweakService.ApplyAsync(
                 tweaks,
                 message => AppendLog(TweakLog, message)));
@@ -571,6 +591,29 @@ public partial class MainWindow : Window
         }
         finally
         {
+            // Даже если исключение случилось вне цикла применения (копия,
+            // журнал, точка восстановления), не оставляем пункты «в очереди».
+            foreach (var item in selected)
+            {
+                if (_tweakService.IsApplied(item.Tweak.Id))
+                {
+                    item.Status = AppliedStatus(item.Tweak);
+                    _failedTweaks.Remove(item.Tweak.Id);
+                }
+                else if (pending.Contains(item))
+                {
+                    item.Status = "не применено";
+                    if (applyStarted)
+                        _failedTweaks.Add(item.Tweak.Id);
+                }
+                else if (_failedTweaks.Contains(item.Tweak.Id))
+                {
+                    item.Status = "не применено";
+                }
+
+                item.IsSelected = false;
+            }
+
             _tweaksBusy = false;
             SetTweakButtonsEnabled(true);
             RefreshModeButtons();
@@ -580,7 +623,7 @@ public partial class MainWindow : Window
 
     private async void ModeRevert_Click(object sender, RoutedEventArgs e)
     {
-        if (_tweaksBusy)
+        if (RejectIfBusy())
             return;
 
         var mode = TweakModes.Get(_modeId);
@@ -589,8 +632,12 @@ public partial class MainWindow : Window
         if (selected.Count == 0)
             return;
 
-        var appliedCount = selected.Count(t => _tweakService.IsApplied(t.Tweak.Id));
-        if (appliedCount == 0)
+        // Частично применённый твик тоже можно откатить: для него есть
+        // записи журнала, даже если в applied.json он не попал.
+        var revertible = selected
+            .Where(t => _tweakService.HasRevertData(t.Tweak.Id))
+            .ToList();
+        if (revertible.Count == 0)
         {
             ModeStatus.Text = $"Режим «{mode.Name}» не применялся — откатывать нечего";
             MessageBox.Show(this,
@@ -599,12 +646,13 @@ public partial class MainWindow : Window
             return;
         }
 
-        var skipLine = appliedCount < selected.Count
-            ? $"\nНе применялось и будет пропущено: {selected.Count - appliedCount}."
+        var notAppliedCount = selected.Count - revertible.Count;
+        var skipLine = notAppliedCount > 0
+            ? $"\nНе применялось и будет пропущено: {notAppliedCount}."
             : "";
 
         var answer = MessageBox.Show(this,
-            $"Откатить режим «{mode.Name}» ({appliedCount} из {selected.Count} твиков)?{skipLine}\n\n" +
+            $"Откатить режим «{mode.Name}» ({revertible.Count} из {selected.Count} твиков)?{skipLine}\n\n" +
             "Значения реестра и служб будут возвращены по журналу.",
             "BarsTune", MessageBoxButton.YesNo, MessageBoxImage.Question);
 
@@ -617,30 +665,16 @@ public partial class MainWindow : Window
         _tweaksBusy = true;
         SetTweakButtonsEnabled(false);
         ShowProgress();
-        var wasApplied = selected
-            .Where(t => _tweakService.IsApplied(t.Tweak.Id))
+        var wasRevertible = revertible
             .Select(t => t.Tweak.Id)
             .ToHashSet(StringComparer.OrdinalIgnoreCase);
-        var modeIds = selected
-            .Select(t => t.Tweak.Id)
-            .ToHashSet(StringComparer.OrdinalIgnoreCase);
-        var notAppliedCount = selected.Count - wasApplied.Count;
-        var irreversibleCount = selected.Count(t => t.Tweak.Irreversible && wasApplied.Contains(t.Tweak.Id));
+        var irreversibleCount = revertible.Count(t => t.Tweak.Irreversible);
 
         try
         {
             var result = await Task.Run(() => _tweakService.RevertAsync(
                 selected.Select(t => t.Tweak),
                 message => AppendLog(TweakLog, message)));
-
-            foreach (var item in selected)
-            {
-                item.Status = !wasApplied.Contains(item.Tweak.Id)
-                    ? "не применялось"
-                    : item.Tweak.Irreversible
-                        ? "необратимо"
-                        : _tweakService.IsApplied(item.Tweak.Id) ? "не откатилось" : "откат выполнен";
-            }
 
             var parts = new List<string>();
             if (notAppliedCount > 0) parts.Add($"не применялось: {notAppliedCount}");
@@ -657,7 +691,17 @@ public partial class MainWindow : Window
         }
         finally
         {
-            _failedTweaks.RemoveWhere(modeIds.Contains);
+            foreach (var item in selected)
+            {
+                item.Status = !wasRevertible.Contains(item.Tweak.Id)
+                    ? "не применялось"
+                    : item.Tweak.Irreversible
+                        ? "необратимо"
+                        : _tweakService.HasRevertData(item.Tweak.Id) ? "не откатилось" : "откат выполнен";
+            }
+
+            _failedTweaks.RemoveWhere(id =>
+                wasRevertible.Contains(id) && !_tweakService.HasRevertData(id));
             _tweaksBusy = false;
             SetTweakButtonsEnabled(true);
             RefreshModeButtons();
@@ -667,11 +711,29 @@ public partial class MainWindow : Window
 
     private static void AppendLog(TextBox box, string text)
     {
-        box.Dispatcher.Invoke(() =>
+        var dispatcher = box.Dispatcher;
+        if (dispatcher.HasShutdownStarted || dispatcher.HasShutdownFinished)
+            return;
+
+        try
         {
-            box.AppendText(text + Environment.NewLine);
-            box.ScrollToEnd();
-        });
+            dispatcher.Invoke(() =>
+            {
+                if (dispatcher.HasShutdownStarted || dispatcher.HasShutdownFinished)
+                    return;
+
+                box.AppendText(text + Environment.NewLine);
+                box.ScrollToEnd();
+            });
+        }
+        catch (TaskCanceledException)
+        {
+            // окно закрыли, пока дочерний процесс дописывал вывод
+        }
+        catch (InvalidOperationException)
+        {
+            // диспетчер уже завершился
+        }
     }
 
     // ---------- Диагностика ----------
@@ -748,6 +810,9 @@ public partial class MainWindow : Window
 
     private async void ApplyTweaks_Click(object sender, RoutedEventArgs e)
     {
+        if (RejectIfBusy())
+            return;
+
         var checkedItems = _tweaks.Where(t => t.IsSelected).ToList();
         if (checkedItems.Count == 0)
         {
@@ -810,6 +875,7 @@ public partial class MainWindow : Window
         var attempted = selected
             .Select(t => t.Tweak.Id)
             .ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var applyStarted = false;
 
         try
         {
@@ -819,6 +885,7 @@ public partial class MainWindow : Window
             RefreshBackups();
 
             TweakStatus.Text = "Выполняется...";
+            applyStarted = true;
             var result = await Task.Run(() => _tweakService.ApplyAsync(
                 tweaks,
                 message => AppendLog(TweakLog, message)));
@@ -856,6 +923,24 @@ public partial class MainWindow : Window
         }
         finally
         {
+            // Внешняя ошибка (резервная копия, запись журнала) не должна
+            // оставлять выбранные пункты в состоянии «в очереди».
+            foreach (var item in checkedItems)
+            {
+                if (_tweakService.IsApplied(item.Tweak.Id))
+                {
+                    item.Status = AppliedStatus(item.Tweak);
+                    _failedTweaks.Remove(item.Tweak.Id);
+                    item.IsSelected = false;
+                }
+                else if (attempted.Contains(item.Tweak.Id))
+                {
+                    item.Status = "не применено";
+                    if (applyStarted)
+                        _failedTweaks.Add(item.Tweak.Id);
+                }
+            }
+
             _tweaksBusy = false;
             SetTweakButtonsEnabled(true);
             RefreshModeButtons();
@@ -865,6 +950,9 @@ public partial class MainWindow : Window
 
     private async void RevertTweaks_Click(object sender, RoutedEventArgs e)
     {
+        if (RejectIfBusy())
+            return;
+
         var checkedItems = _tweaks.Where(t => t.IsSelected).ToList();
         if (checkedItems.Count == 0)
         {
@@ -873,7 +961,11 @@ public partial class MainWindow : Window
             return;
         }
 
-        var selected = checkedItems.Where(t => _tweakService.IsApplied(t.Tweak.Id)).ToList();
+        // Частично применённый твик (записи журнала есть, в applied.json нет)
+        // тоже должен попадать в откат.
+        var selected = checkedItems
+            .Where(t => _tweakService.HasRevertData(t.Tweak.Id))
+            .ToList();
         var neverApplied = checkedItems.Count - selected.Count;
 
         if (selected.Count == 0)
@@ -912,7 +1004,7 @@ public partial class MainWindow : Window
         _tweaksBusy = true;
         SetTweakButtonsEnabled(false);
         ShowProgress();
-        var wasApplied = selected
+        var wasRevertible = selected
             .Select(t => t.Tweak.Id)
             .ToHashSet(StringComparer.OrdinalIgnoreCase);
         var irreversibleCount = selected.Count(t => t.Tweak.Irreversible);
@@ -922,15 +1014,6 @@ public partial class MainWindow : Window
             var result = await Task.Run(() => _tweakService.RevertAsync(
                 selected.Select(t => t.Tweak),
                 message => AppendLog(TweakLog, message)));
-
-            foreach (var item in checkedItems)
-            {
-                item.Status = !wasApplied.Contains(item.Tweak.Id)
-                    ? "не применялось"
-                    : item.Tweak.Irreversible
-                        ? "необратимо"
-                        : _tweakService.IsApplied(item.Tweak.Id) ? "не откатилось" : "откат выполнен";
-            }
 
             var parts = new List<string>();
             if (neverApplied > 0) parts.Add($"не применялось: {neverApplied}");
@@ -947,7 +1030,17 @@ public partial class MainWindow : Window
         }
         finally
         {
-            _failedTweaks.RemoveWhere(wasApplied.Contains);
+            foreach (var item in checkedItems)
+            {
+                item.Status = !wasRevertible.Contains(item.Tweak.Id)
+                    ? "не применялось"
+                    : item.Tweak.Irreversible
+                        ? "необратимо"
+                        : _tweakService.HasRevertData(item.Tweak.Id) ? "не откатилось" : "откат выполнен";
+            }
+
+            _failedTweaks.RemoveWhere(id =>
+                wasRevertible.Contains(id) && !_tweakService.HasRevertData(id));
             _tweaksBusy = false;
             SetTweakButtonsEnabled(true);
             RefreshModeButtons();
@@ -957,10 +1050,10 @@ public partial class MainWindow : Window
 
     private async void RevertAllTweaks_Click(object sender, RoutedEventArgs e)
     {
-        if (_tweaksBusy)
+        if (RejectIfBusy())
             return;
 
-        var applied = _tweaks.Where(t => _tweakService.IsApplied(t.Tweak.Id)).ToList();
+        var applied = _tweaks.Where(t => _tweakService.HasRevertData(t.Tweak.Id)).ToList();
         if (applied.Count == 0)
         {
             TweakStatus.Text = "Применённых твиков нет";
@@ -998,14 +1091,6 @@ public partial class MainWindow : Window
                 applied.Select(t => t.Tweak),
                 message => AppendLog(TweakLog, message)));
 
-            foreach (var item in applied)
-            {
-                item.Status = item.Tweak.Irreversible
-                    ? "необратимо"
-                    : _tweakService.IsApplied(item.Tweak.Id) ? "не откатилось" : "откат выполнен";
-                item.IsSelected = false;
-            }
-
             var irreversibleCount = applied.Count(t => t.Tweak.Irreversible);
             var skippedText = irreversibleCount > 0 ? $", необратимо: {irreversibleCount}" : "";
             TweakStatus.Text = $"Откачено: {result.Reverted} из {applied.Count}{skippedText}";
@@ -1020,7 +1105,20 @@ public partial class MainWindow : Window
         }
         finally
         {
-            _failedTweaks.Clear();
+            foreach (var item in applied)
+            {
+                item.Status = item.Tweak.Irreversible
+                    ? "необратимо"
+                    : _tweakService.HasRevertData(item.Tweak.Id) ? "не откатилось" : "откат выполнен";
+                item.IsSelected = false;
+            }
+
+            var revertedIds = applied
+                .Where(t => !_tweakService.HasRevertData(t.Tweak.Id))
+                .Select(t => t.Tweak.Id)
+                .ToHashSet(StringComparer.OrdinalIgnoreCase);
+            _failedTweaks.RemoveWhere(revertedIds.Contains);
+
             _tweaksBusy = false;
             SetTweakButtonsEnabled(true);
             RefreshModeButtons();
@@ -1098,7 +1196,7 @@ public partial class MainWindow : Window
 
     private async Task AnalyzeCleanupAsync(bool quiet)
     {
-        if (_cleanupBusy || _repairBusy)
+        if (IsBusy)
             return;
 
         _cleanupBusy = true;
@@ -1141,6 +1239,9 @@ public partial class MainWindow : Window
 
     private async void Clean_Click(object sender, RoutedEventArgs e)
     {
+        if (RejectIfBusy())
+            return;
+
         var selected = _cleanupAreas.Where(a => a.IsSelected).ToList();
         if (selected.Count == 0)
         {
@@ -1271,6 +1372,9 @@ public partial class MainWindow : Window
             return;
         }
 
+        if (RejectIfBusy())
+            return;
+
         var selected = _programs.Where(p => p.IsSelected && p.CanSelect).ToList();
         if (selected.Count == 0)
         {
@@ -1345,6 +1449,9 @@ public partial class MainWindow : Window
             SetStatus("Другая операция восстановления уже выполняется");
             return;
         }
+
+        if (RejectIfBusy())
+            return;
 
         var answer = MessageBox.Show(this, question, "BarsTune",
             MessageBoxButton.YesNo, MessageBoxImage.Question);
@@ -1429,7 +1536,7 @@ public partial class MainWindow : Window
     // ---------- Помощь ----------
 
     private static string AppVersion =>
-        typeof(MainWindow).Assembly.GetName().Version?.ToString(3) ?? "0.2.3";
+        typeof(MainWindow).Assembly.GetName().Version?.ToString(3) ?? "0.2.4";
 
     private void ReportProblem_Click(object sender, RoutedEventArgs e)
     {

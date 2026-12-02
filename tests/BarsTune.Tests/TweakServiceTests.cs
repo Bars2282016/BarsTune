@@ -1,4 +1,5 @@
 using System.IO;
+using System.Text.Json;
 using BarsTune.Models;
 using BarsTune.Services;
 using Microsoft.Win32;
@@ -192,5 +193,102 @@ public sealed class TweakServiceTests : IDisposable
         Assert.Single(applied);
         Assert.Equal(registry.Id, applied[0].Id);
         Assert.Equal(registry.Name, applied[0].Name);
+    }
+
+    [Fact]
+    public async Task ExistingAppliedFileDoesNotSeedFailedTweakFromJournal()
+    {
+        var command = TestCatalog.Command("test-cmd");
+        var registry = TestCatalog.RegistryTweak(TestCatalog.NewRegistryPath(), "test-reg");
+        var service = CreateService(new[] { command, registry });
+
+        // applied.json уже существует: команда применилась.
+        await service.ApplyAsync(new[] { command }, Log);
+        Assert.True(File.Exists(Path.Combine(_dataDir, "applied.json")));
+
+        // Реестр пишет запись в журнал, но само значение записать нельзя —
+        // твик падает и в applied.json не попадает.
+        registry.Apply[0].Name = new string('a', 20000);
+        var failed = await service.ApplyAsync(new[] { registry }, Log);
+
+        Assert.Equal(0, failed.Applied);
+        Assert.True(service.HasRevertData(registry.Id));
+
+        // Раньше при старте такой твик «сеялся» из журнала и молча
+        // выглядел применённым, хотя на самом деле упал.
+        var restarted = CreateService(new[] { command, registry });
+
+        Assert.True(restarted.IsApplied(command.Id));
+        Assert.False(restarted.IsApplied(registry.Id));
+    }
+
+    [Fact]
+    public async Task MissingAppliedFileIsRebuiltFromJournal()
+    {
+        var tweak = TestCatalog.RegistryTweak(TestCatalog.NewRegistryPath());
+        var service = CreateService(new[] { tweak });
+
+        await service.ApplyAsync(new[] { tweak }, Log);
+
+        var applied = Path.Combine(_dataDir, "applied.json");
+        File.Delete(applied);
+        File.Delete(applied + ".bak");
+
+        // Миграция со старой версии: applied.json ещё не существовал.
+        var restarted = CreateService(new[] { tweak });
+        Assert.True(restarted.IsApplied(tweak.Id));
+    }
+
+    [Fact]
+    public async Task PartialJournalLossBlocksRevertAndNamesMissingTweak()
+    {
+        var first = TestCatalog.RegistryTweak(
+            TestCatalog.NewRegistryPath(), "test-a", "Тест A");
+        var second = TestCatalog.RegistryTweak(
+            TestCatalog.NewRegistryPath(), "test-b", "Тест B");
+        var service = CreateService(new[] { first, second });
+
+        await service.ApplyAsync(new[] { first, second }, Log);
+
+        // Имитируем восстановление журнала из неполной копии: записи
+        // второго твика пропали, но applied.json всё ещё говорит «применён».
+        var journalPath = Path.Combine(_dataDir, "journal.json");
+        using (var document = JsonDocument.Parse(File.ReadAllText(journalPath)))
+        {
+            var filtered = document.RootElement.EnumerateArray()
+                .Where(e => e.GetProperty("TweakId").GetString() == first.Id)
+                .Select(e => e.Clone())
+                .ToList();
+            File.WriteAllText(journalPath, JsonSerializer.Serialize(filtered));
+        }
+
+        var restarted = CreateService(new[] { first, second });
+        var error = await Assert.ThrowsAsync<InvalidOperationException>(
+            () => restarted.RevertAsync(new[] { second }, Log));
+
+        Assert.Contains("Затронуты:", error.Message);
+        Assert.Contains(second.Name, error.Message);
+        Assert.DoesNotContain(first.Name, error.Message);
+    }
+
+    [Fact]
+    public async Task DeletedRegistryValueIsRestoredFromJournal()
+    {
+        var path = TestCatalog.NewRegistryPath();
+        var subKey = path["HKCU\\".Length..];
+        using (var key = Registry.CurrentUser.CreateSubKey(subKey))
+            key.SetValue("Value", 7, RegistryValueKind.DWord);
+
+        var tweak = TestCatalog.DeleteRegistryTweak(path);
+        var service = CreateService(new[] { tweak });
+
+        var apply = await service.ApplyAsync(new[] { tweak }, Log);
+        Assert.Equal(1, apply.Applied);
+        Assert.Null(ReadValue(path, "Value"));
+
+        var revert = await service.RevertAsync(new[] { tweak }, Log);
+        Assert.Equal(1, revert.Reverted);
+        Assert.Equal(7, ReadValue(path, "Value"));
+        Assert.False(service.IsApplied(tweak.Id));
     }
 }

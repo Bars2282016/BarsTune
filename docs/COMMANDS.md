@@ -105,7 +105,7 @@ GitHub ответил ошибкой, баннер просто не появл�
 | cortana-remove | `Remove-AppxPackage` и `Remove-AppxProvisionedPackage` для Cortana (необратимо) |
 | bing-search | `DisableSearchBoxSuggestions=1` |
 | store-web-search | `DisableWebSearch=1` |
-| widgets | `TaskbarDa=0` |
+| widgets | `TaskbarDa=0` (в Windows 11 24H2+ система может запрещать запись; если значение уже 0, BarsTune считает твик применённым) |
 | file-extensions | `HideFileExt=0` |
 | notifications | `ToastEnabled=0` |
 | background-apps | `GlobalUserDisabled=1` |
@@ -118,8 +118,9 @@ GitHub ответил ошибкой, баннер просто не появл�
 | max-performance | схема питания Ultimate Performance и настройки троттлинга; на ноутбуках повышает нагрев и расход батареи |
 
 Службы меняются через `sc stop` и значение `Start` в
-`HKLM\SYSTEM\CurrentControlSet\Services\<имя>`. Перед изменением старое
-значение записывается в журнал, поэтому откат возвращает именно его.
+`HKLM\SYSTEM\CurrentControlSet\Services\<имя>`. Перед изменением или удалением
+значения реестра старое значение тоже записывается в журнал, поэтому откат
+возвращает именно его.
 
 ## Сообщить о проблеме
 

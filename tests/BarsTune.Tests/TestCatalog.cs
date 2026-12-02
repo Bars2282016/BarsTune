@@ -42,6 +42,25 @@ internal static class TestCatalog
         }
     };
 
+    /// <summary>Удаляет значение реестра. Откат должен вернуть его из журнала.</summary>
+    public static Tweak DeleteRegistryTweak(string path, string id = "test-del", string name = "Тестовое удаление") => new()
+    {
+        Id = id,
+        Name = name,
+        Category = "Тест",
+        Risk = "low",
+        Apply =
+        {
+            new TweakAction
+            {
+                Type = "registry",
+                Path = path,
+                Name = "Value",
+                Delete = true
+            }
+        }
+    };
+
     /// <summary>Только команда, как у гибернации: журнала не пишет, но откат возможен.</summary>
     public static Tweak Command(string id = "test-cmd", string name = "Тестовая команда") => new()
     {

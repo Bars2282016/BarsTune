@@ -133,7 +133,7 @@
       "category": "Интерфейс",
       "risk": "low",
       "apply": [
-        { "type": "registry", "path": "HKCU\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced", "name": "TaskbarDa", "kind": "DWord", "value": "0" }
+        { "type": "registry", "path": "HKCU\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced", "name": "TaskbarDa", "kind": "DWord", "value": "0", "hint": "Windows 11 (24H2 и новее) защищает этот параметр от изменения программами. Отключите виджеты вручную: Параметры → Персонализация → Панель задач → Виджеты." }
       ],
       "revert": [
         { "type": "registry", "path": "HKCU\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced", "name": "TaskbarDa", "kind": "DWord", "value": "1" }

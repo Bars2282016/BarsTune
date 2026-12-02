@@ -28,6 +28,7 @@ public sealed class TweakService
     private List<JournalEntry> _journal;
     private HashSet<string> _applied;
     private bool _journalRecovered;
+    private bool _seedAppliedFromJournal;
 
     public TweakService(string? dataDirectory = null, IReadOnlyList<Tweak>? catalog = null)
     {
@@ -58,6 +59,13 @@ public sealed class TweakService
 
     /// <summary>Твик уже применён и не требует повторного прогона.</summary>
     public bool IsApplied(string tweakId) => _applied.Contains(tweakId);
+
+    /// <summary>Есть что откатывать: твик применён или для него остались
+    /// записи журнала после частичного применения. Если журнал потерян,
+    /// RevertAsync сам объяснит это пользователю.</summary>
+    public bool HasRevertData(string tweakId) =>
+        _applied.Contains(tweakId) ||
+        _journal.Any(e => string.Equals(e.TweakId, tweakId, StringComparison.OrdinalIgnoreCase));
 
     /// <summary>Применённые твики из каталога — для отчёта об ошибке.</summary>
     public IReadOnlyList<Tweak> AppliedTweaks() =>
@@ -198,11 +206,6 @@ public sealed class TweakService
                             log($"   ошибка отката: {ex.Message}");
                         }
                     }
-
-                    // Удаляем только успешно восстановленные записи, чтобы
-                    // неудачный откат можно было повторить.
-                    _journal.RemoveAll(restored.Contains);
-                    SaveJournal();
                 }
                 else
                 {
@@ -223,9 +226,26 @@ public sealed class TweakService
                 if (allOk)
                 {
                     reverted++;
+                    // Сначала снимаем отметку «применён»: если запись журнала
+                    // не сохранится, при следующем запуске твик не будет
+                    // выглядеть применённым без данных для отката.
                     _applied.Remove(tweak.Id);
                     SaveApplied();
+
+                    if (entries.Count > 0)
+                    {
+                        _journal.RemoveAll(restored.Contains);
+                        SaveJournal();
+                    }
+
                     log("   откат выполнен");
+                }
+                else if (restored.Count > 0)
+                {
+                    // Удаляем только успешно восстановленные записи, чтобы
+                    // неудачный откат можно было повторить.
+                    _journal.RemoveAll(restored.Contains);
+                    SaveJournal();
                 }
             }
 
@@ -277,6 +297,40 @@ public sealed class TweakService
         if (action.Delete)
         {
             using var key = OpenKey(baseKey, subKey, action.Path);
+
+            // Удаление тоже меняет систему: без записи в журнал откат
+            // не смог бы вернуть удалённое значение.
+            if (!isRevert && !HasJournalEntry(tweakId, "registry", action.Path, valueName, null))
+            {
+                var existed = false;
+                object? oldValue = null;
+                string? oldKind = null;
+
+                if (key is not null)
+                {
+                    var names = key.GetValueNames();
+                    existed = names.Any(n => string.Equals(n, valueName, StringComparison.OrdinalIgnoreCase));
+                    if (existed)
+                    {
+                        oldValue = key.GetValue(valueName, null, RegistryValueOptions.DoNotExpandEnvironmentNames);
+                        oldKind = key.GetValueKind(valueName).ToString();
+                    }
+                }
+
+                _journal.Add(new JournalEntry
+                {
+                    TweakId = tweakId,
+                    Type = "registry",
+                    Path = action.Path,
+                    Name = valueName,
+                    Existed = existed,
+                    Kind = oldKind,
+                    OldValue = ToInvariant(oldValue),
+                    At = DateTime.Now
+                });
+                SaveJournal();
+            }
+
             if (key is not null)
             {
                 try
@@ -325,7 +379,14 @@ public sealed class TweakService
 
         var kind = ParseKind(action.Kind);
         var value = ParseValue(action.Kind, action.Value);
-        SetRegistryValue(target, valueName, value, kind, action.Path);
+        try
+        {
+            SetRegistryValue(target, valueName, value, kind, action.Path);
+        }
+        catch (InvalidOperationException ex) when (!string.IsNullOrWhiteSpace(action.Hint))
+        {
+            throw new InvalidOperationException($"{ex.Message} {action.Hint}", ex);
+        }
     }
 
     private void ApplyService(TweakAction action, string tweakId, bool isRevert, Action<string> log)
@@ -581,11 +642,47 @@ public sealed class TweakService
     {
         try
         {
+            // Windows 11 защищает часть параметров от записи (UCPD), даже
+            // если значение уже такое, как нужно. Не трогаем его зря —
+            // совпадение считается успехом.
+            if (RegistryValueEquals(key, valueName, value, kind))
+                return;
+
             key.SetValue(valueName, value, kind);
         }
         catch (Exception ex)
         {
             throw RegistryFailure("записать значение", path, valueName, ex);
+        }
+    }
+
+    private static bool RegistryValueEquals(
+        RegistryKey key, string valueName, object value, RegistryValueKind kind)
+    {
+        try
+        {
+            var names = key.GetValueNames();
+            if (!names.Any(n => string.Equals(n, valueName, StringComparison.OrdinalIgnoreCase)))
+                return false;
+
+            if (key.GetValueKind(valueName) != kind)
+                return false;
+
+            var current = key.GetValue(valueName, null, RegistryValueOptions.DoNotExpandEnvironmentNames);
+            return (current, value) switch
+            {
+                (int left, int right) => left == right,
+                (long left, long right) => left == right,
+                (string left, string right) => string.Equals(left, right, StringComparison.Ordinal),
+                (byte[] left, byte[] right) => left.AsSpan().SequenceEqual(right),
+                (string[] left, string[] right) => left.SequenceEqual(right, StringComparer.Ordinal),
+                _ => false
+            };
+        }
+        catch
+        {
+            // не смогли прочитать — пусть запись попробует и объяснит ошибку
+            return false;
         }
     }
 
@@ -621,13 +718,20 @@ public sealed class TweakService
             e.Service == (service ?? ""));
 
     /// <summary>applied.json содержит твики, которые хранят прежние значения
-    /// в журнале, но журнал пуст — значит он потерян, откат недостоверен.</summary>
+    /// в журнале, но записей для них нет — журнал потерян или восстановлен
+    /// из неполной копии, откат недостоверен.</summary>
     private List<string> LostJournalTweaks()
     {
-        if (_journal.Count > 0 || _applied.Count == 0)
+        if (_applied.Count == 0)
             return new List<string>();
 
-        return _applied.Where(_journalBased.Contains).ToList();
+        var withEntries = _journal
+            .Select(e => e.TweakId)
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+
+        return _applied
+            .Where(id => _journalBased.Contains(id) && !withEntries.Contains(id))
+            .ToList();
     }
 
     private string DisplayName(string tweakId) =>
@@ -820,6 +924,12 @@ public sealed class TweakService
     /// (обновление со старой версии, где applied.json ещё не существовал).</summary>
     private void SeedAppliedFromJournal()
     {
+        // Только миграция со старой версии, где applied.json ещё не было.
+        // Если файл существует, отсутствие в нём твика означает, что твик
+        // не применился (например, упал), и сеять его из журнала нельзя.
+        if (!_seedAppliedFromJournal || _journal.Count == 0 || _applied.Count > 0)
+            return;
+
         var journalIds = _journal
             .Select(e => e.TweakId)
             .Where(id => !string.IsNullOrEmpty(id) && !_applied.Contains(id))
@@ -838,18 +948,45 @@ public sealed class TweakService
 
     private HashSet<string> LoadApplied()
     {
+        var applied = TryLoadApplied(_appliedPath);
+        if (applied is not null)
+            return applied;
+
+        // Атомарная запись оставила предыдущую версию в .bak. Если основной
+        // файл повреждён, берём её, а не пытаемся угадать по журналу.
+        var backupPath = _appliedPath + ".bak";
+        var backup = TryLoadApplied(backupPath);
+        if (backup is not null)
+        {
+            try { File.Copy(backupPath, _appliedPath, overwrite: true); }
+            catch { /* работаем с копией в памяти */ }
+            return backup;
+        }
+
+        // Файла ещё нет (обновление со старой версии) или он не читается:
+        // только здесь можно восстановить отметки по журналу.
+        _seedAppliedFromJournal = true;
+        return new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+    }
+
+    /// <summary>null — файла нет или он не читается.</summary>
+    private static HashSet<string>? TryLoadApplied(string path)
+    {
         try
         {
-            if (!File.Exists(_appliedPath))
-                return new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            if (!File.Exists(path))
+                return null;
 
-            var json = File.ReadAllText(_appliedPath);
+            var json = File.ReadAllText(path);
+            if (string.IsNullOrWhiteSpace(json))
+                return null;
+
             var ids = JsonSerializer.Deserialize<List<string>>(json);
             return new HashSet<string>(ids ?? new List<string>(), StringComparer.OrdinalIgnoreCase);
         }
         catch
         {
-            return new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            return null;
         }
     }
 

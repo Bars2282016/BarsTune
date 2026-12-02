@@ -44,9 +44,10 @@ public sealed class SystemProtectionService
         var disabledBySettings = IsDisabledBySettings();
 
         // vssadmin возвращает 0, когда для тома настроено теневое хранилище.
-        var enabled = !disabledBySettings
-                      && storageCode == 0
-                      && !string.IsNullOrWhiteSpace(storageOutput);
+        // Но в некоторых сборках он так же отвечает «No items found» —
+        // пустой вывод или эту фразу нельзя считать включённой защитой.
+        var noStorage = storageCode != 0 || LooksLikeNoShadowStorage(storageOutput);
+        var enabled = !disabledBySettings && !noStorage;
 
         // Наличие точек — достаточное доказательство, что защита работала.
         if (!disabledBySettings && points > 0)
@@ -57,6 +58,23 @@ public sealed class SystemProtectionService
             Enabled: enabled,
             RestorePoints: points,
             Detail: enabled ? "защита включена" : "защита выключена");
+    }
+
+    /// <summary>vssadmin сообщает об отсутствии теневого хранилища по-разному
+    /// в зависимости от языка и сборки Windows.</summary>
+    internal static bool LooksLikeNoShadowStorage(string output)
+    {
+        if (string.IsNullOrWhiteSpace(output))
+            return true;
+
+        var text = output.ToLowerInvariant();
+        return text.Contains("no items found")
+               || text.Contains("no items")
+               || text.Contains("no shadow copies")
+               || text.Contains("not found")
+               || text.Contains("не найдено")
+               || text.Contains("не обнаружено")
+               || text.Contains("нет элементов");
     }
 
     /// <summary>Включает защиту системы на системном томе и проверяет результат.</summary>

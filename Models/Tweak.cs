@@ -28,4 +28,8 @@ public sealed class TweakAction
     public string? Start { get; set; }
 
     public string? Command { get; set; }
+
+    /// <summary>Подсказка для ошибки: что сделать вручную, если Windows
+    /// защищает это значение от изменения программами.</summary>
+    public string? Hint { get; set; }
 }

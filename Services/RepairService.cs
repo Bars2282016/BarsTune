@@ -121,7 +121,7 @@ public sealed class RepairService
         var safe = description.Replace("'", "''");
         var script =
             "$ErrorActionPreference = 'Continue'; " +
-            "try { Enable-ComputerRestore -Drive $env:SystemDrive -ErrorAction Stop } catch { }; " +
+            "try { Enable-ComputerRestore -Drive ($env:SystemDrive + '\\') -ErrorAction Stop } catch { }; " +
             $"try {{ Checkpoint-Computer -Description '{safe}' -RestorePointType 'MODIFY_SETTINGS' -ErrorAction Stop; exit 0 }} " +
             "catch { Write-Output $_.Exception.Message; exit 1 }";
 
