@@ -1536,7 +1536,7 @@ public partial class MainWindow : Window
     // ---------- Помощь ----------
 
     private static string AppVersion =>
-        typeof(MainWindow).Assembly.GetName().Version?.ToString(3) ?? "0.2.4";
+        typeof(MainWindow).Assembly.GetName().Version?.ToString(3) ?? "0.2.5";
 
     private void ReportProblem_Click(object sender, RoutedEventArgs e)
     {

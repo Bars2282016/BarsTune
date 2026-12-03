@@ -10,7 +10,7 @@
     <RootNamespace>BarsTune</RootNamespace>
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <ApplicationIcon>Assets\app.ico</ApplicationIcon>
-    <Version>0.2.4</Version>
+    <Version>0.2.5</Version>
     <Authors>BarsTune</Authors>
     <Product>BarsTune</Product>
     <Description>Оптимизация и обслуживание Windows</Description>

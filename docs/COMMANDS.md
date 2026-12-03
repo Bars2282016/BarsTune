@@ -105,7 +105,7 @@ GitHub ответил ошибкой, баннер просто не появл�
 | cortana-remove | `Remove-AppxPackage` и `Remove-AppxProvisionedPackage` для Cortana (необратимо) |
 | bing-search | `DisableSearchBoxSuggestions=1` |
 | store-web-search | `DisableWebSearch=1` |
-| widgets | `TaskbarDa=0` (в Windows 11 24H2+ система может запрещать запись; если значение уже 0, BarsTune считает твик применённым) |
+| widgets | `TaskbarDa=0` (Windows может запретить запись из-за UCPD или прав на ключ; если значение уже 0, BarsTune считает твик применённым) |
 | file-extensions | `HideFileExt=0` |
 | notifications | `ToastEnabled=0` |
 | background-apps | `GlobalUserDisabled=1` |

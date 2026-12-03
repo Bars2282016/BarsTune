@@ -2,6 +2,8 @@ using System.Diagnostics;
 using System.Globalization;
 using System.IO;
 using System.Security;
+using System.Security.AccessControl;
+using System.Security.Principal;
 using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
@@ -698,7 +700,7 @@ public sealed class TweakService
         var reason = ex switch
         {
             UnauthorizedAccessException or SecurityException =>
-                "Нужны права администратора или ключ защищён системой.",
+                DescribeAccessDenied(path),
             IOException =>
                 "Ключ занят другим процессом — закройте его и повторите.",
             ArgumentException =>
@@ -707,6 +709,84 @@ public sealed class TweakService
         };
 
         return new InvalidOperationException($"Не удалось {action}: {target}. {reason}", ex);
+    }
+
+    /// <summary>Отличает запрет на весь ключ (владелец/ACL) от запрета
+    /// конкретного значения: UCPD и политики Windows блокируют запись,
+    /// хотя сам ключ открывается на запись.</summary>
+    private static string DescribeAccessDenied(string path)
+    {
+        var writable = CanOpenForWrite(path);
+        if (writable == true)
+        {
+            return "Ключ доступен для записи, но Windows запретила изменить именно это значение. " +
+                   "Скорее всего, параметр защищён системой (UCPD) или политикой — " +
+                   "измените его вручную.";
+        }
+
+        if (writable == false)
+        {
+            var owner = TryGetOwner(path);
+            var ownerText = string.IsNullOrWhiteSpace(owner)
+                ? ""
+                : $" Владелец ключа: {owner}.";
+            return "У текущего пользователя нет права записи в этот ключ." + ownerText +
+                   " Возможно, нужны права администратора. BarsTune не меняет владельца " +
+                   "и права автоматически — восстановите права на ключ вручную.";
+        }
+
+        return "Нужны права администратора или ключ защищён системой.";
+    }
+
+    /// <summary>true — ключ открывается с правом записи, false — доступ
+    /// запрещён, null — проверить не удалось (например, ключа нет).</summary>
+    private static bool? CanOpenForWrite(string path)
+    {
+        try
+        {
+            var (root, subKey) = SplitRegistryPath(path);
+            using var baseKey = RegistryKey.OpenBaseKey(root, RegistryView.Registry64);
+            using var key = baseKey.OpenSubKey(
+                subKey,
+                RegistryKeyPermissionCheck.ReadWriteSubTree,
+                RegistryRights.SetValue);
+            return key is null ? null : true;
+        }
+        catch (UnauthorizedAccessException)
+        {
+            return false;
+        }
+        catch (SecurityException)
+        {
+            return false;
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    private static string? TryGetOwner(string path)
+    {
+        try
+        {
+            var (root, subKey) = SplitRegistryPath(path);
+            using var baseKey = RegistryKey.OpenBaseKey(root, RegistryView.Registry64);
+            using var key = baseKey.OpenSubKey(
+                subKey,
+                RegistryKeyPermissionCheck.ReadSubTree,
+                RegistryRights.ReadPermissions);
+            if (key is null)
+                return null;
+
+            var owner = key.GetAccessControl(AccessControlSections.Owner)
+                .GetOwner(typeof(NTAccount));
+            return owner?.Value;
+        }
+        catch
+        {
+            return null;
+        }
     }
 
     private bool HasJournalEntry(string tweakId, string type, string? path, string? name, string? service)

@@ -272,6 +272,23 @@ public sealed class TweakServiceTests : IDisposable
     }
 
     [Fact]
+    public void AccessDeniedOnWritableKeyExplainsValueProtection()
+    {
+        var path = TestCatalog.NewRegistryPath();
+        var subKey = path["HKCU\\".Length..];
+        using (var key = Registry.CurrentUser.CreateSubKey(subKey))
+            key.SetValue("Value", 1, RegistryValueKind.DWord);
+
+        // Ключ открывается на запись, значит ACL ни при чём: Windows
+        // блокирует конкретное значение (UCPD/политика).
+        var error = TweakService.RegistryFailure(
+            "записать значение", path, "Value", new UnauthorizedAccessException());
+
+        Assert.Contains("именно это значение", error.Message);
+        Assert.Contains("UCPD", error.Message);
+    }
+
+    [Fact]
     public async Task DeletedRegistryValueIsRestoredFromJournal()
     {
         var path = TestCatalog.NewRegistryPath();
