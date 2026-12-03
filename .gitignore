@@ -7,3 +7,9 @@ dist-fx.tmp/
 video/
 *.user
 .vs/
+
+# Ключи подписи — никогда не коммитить
+*.pfx
+*.p12
+*.snk
+*.key

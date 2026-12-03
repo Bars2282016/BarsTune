@@ -162,7 +162,12 @@ dotnet run
 - `dist\BarsTune-fx.exe` (~0.6 МБ) — framework-dependent: требует
   установленный .NET 10 Desktop Runtime, зато скачивается быстро.
 
-Обе сборки выкладываются в разделе **Releases**.
+Обе сборки выкладываются в разделе **Releases**. Если задан сертификат,
+`build.ps1` подпишет оба exe; как это включить — в
+[`docs/SIGNING.md`](docs/SIGNING.md). Без сертификата сборка не меняется.
+Каждый пуш в `main` и тег `v*` также собираются в GitHub Actions
+([`build.yml`](.github/workflows/build.yml)): тесты, оба exe и артефакт
+`BarsTune-unsigned`.
 
 ## Тесты
 
@@ -216,7 +221,10 @@ dotnet test tests\BarsTune.Tests
 ## Подпись и проверка файла
 
 Код **не подписан** сертификатом. Windows SmartScreen может показать
-предупреждение — это ожидаемо для новой утилиты без репутации.
+предупреждение — это ожидаемо для новой утилиты без репутации. Варианты
+подписи (бесплатно для open source через SignPath Foundation или недорогой
+сертификат Certum) и настройка `build.ps1` описаны в
+[`docs/SIGNING.md`](docs/SIGNING.md).
 
 Проверить файл можно так:
 
@@ -229,6 +237,12 @@ dotnet test tests\BarsTune.Tests
 
 3. при желании загрузите файл на [VirusTotal](https://www.virustotal.com/gui/home/upload)
    или соберите exe из исходников командой `.\build.ps1`.
+
+## Code signing policy
+
+Пока релизы не подписаны. Планируемая политика подписи кода, роли и варианты
+получения сертификата (включая бесплатный SignPath Foundation для open source)
+описаны в [`docs/SIGNING.md`](docs/SIGNING.md#политика-подписи-кода).
 
 ## Ссылки
 
