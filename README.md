@@ -1,5 +1,7 @@
 ﻿# BarsTune 0.2.4
 
+[![build](https://github.com/Bars2282016/BarsTune/actions/workflows/build.yml/badge.svg)](https://github.com/Bars2282016/BarsTune/actions/workflows/build.yml)
+
 Бесплатная утилита для оптимизации и обслуживания Windows 10/11. Один exe,
 без консольного окна, без подписок и PRO-версий — все функции доступны сразу.
 
